@@ -15,8 +15,9 @@ touching.
 A subject the frame truncates holds the same coverage at every depth — its silhouette meets the
 border head-on and simply carries on past it. One that grazes runs *along* the border and curves
 away, so coverage grows the deeper you look. Comparing mean coverage in a narrow band against a
-wide one turns that into a single scale-free number: about 0.61 for a graze, 0.93 and up for a real
-bleed-off.
+wide one turns that into a single scale-free number. Measured 2026-09-09 (commit 45a86d4): two
+hand-labelled grazes read 0.611 and 0.614, and 22 bleed-offs across 46 masks read 0.926 and up. A
+contact below `GRAZE_RATIO_MAX` counts as a graze ([src/core/config.rs](../../../src/core/config.rs)).
 
 It is measured on the *refined* mask, in crop coordinates, so `wide` and `narrow` arrive already
 scaled to full resolution. It has to be the refined mask: where matting moved the boundary, the raw
