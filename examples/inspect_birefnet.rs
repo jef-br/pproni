@@ -4,7 +4,7 @@
 //! re-quantized model, a different side. The ONNX Runtime is the exe's own (`core::runtime`).
 //!
 //!   ORT_DYLIB_PATH   ONNX Runtime shared library, as for the exe (default: the embedded one)
-//!   BIREFNET_ONNX    BiRefNet model to inspect   (default: the model `build.rs` embeds)
+//!   BIREFNET_ONNX    BiRefNet model to inspect   (default: the model `birefnet.rs` embeds)
 
 use ort::session::Session;
 

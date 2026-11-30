@@ -1,5 +1,5 @@
-//! Per-run settings, built once before the batch and passed to every stage as `&Options`; never
-//! changed after. See docs/architecture/modules/core.md.
+//! Per-run settings, built once before the batch and passed to `core::process_file` as `&Options`;
+//! See docs/architecture/modules/core.md
 
 /// Every field defaults to the behaviour of a run without the setting.
 #[derive(Clone, Copy, Debug, Default)]

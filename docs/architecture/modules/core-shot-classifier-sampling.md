@@ -6,17 +6,17 @@ Detail moved out of `src/core/shot_classifier/sampling.rs` and the `BoolSummedAr
 `src/core/shot_classifier/geometry.rs`. The module table is
 [2. Modules: `core::shot_classifier`](../02-modules-shot-classifier.md).
 
-## Why the mask window uses a summed-area table
-`sample_background_color` asks "is any mask pixel within `margin` of this one?" once per pixel of
-the sampling strip. `margin` is a full-resolution number — the working-resolution safety margin
-times the scale between the two — so the window's radius scales with the image: thousands of
-pixels at full resolution, tens of thousands of pixels wide on a large original.
-
-Scanning that window per strip pixel was the pipeline's hot spot: a background pixel, the common
-case, only reached its answer after reading every cell. `geometry::BoolSummedArea` (prefix sums
-over the mask) gives the same answer in four lookups. Building it is one pass over the rows the
-strip can actually reach; every query after it is O(1). The old window scan is kept as the
-reference in the `summed_area_matches_the_window_scan` test.
+## How the background colour is sampled
+* `sample_background_color` averages the colour of a `strip_px`-deep band along one edge.
+* It skips every band pixel that has a mask pixel within `safety_px` of it (`mask_is_near`).
+* `safety_px` is in original-image pixels: `REFINE_SAFETY_PX` times the scale from the working to
+  the original image.
+* On a large original, `safety_px` is tens of pixels.
+* `mask_is_near` asks `mask_sums` whether any mask pixel lies in the square of `safety_px` around
+  the band pixel.
+* `mask_sums` is a `geometry::BoolSummedArea`: running totals over the mask, which answer that
+  question in four lookups whatever the square's size.
+* `mask_sums` covers only the rows a check can reach: the band depth plus `safety_px`.
 
 ## The colour distance (`ColorStats::distance_sq`)
 Squared Euclidean distance in RGB space: cheap and sufficient for a foreground/background decision.

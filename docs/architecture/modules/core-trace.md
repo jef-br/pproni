@@ -10,7 +10,7 @@ What each stage number in `core::trace::stage` writes as `<stem>  -  <NN>.jpg`.
 
 | NN | Constant | Picture |
 |---|---|---|
-| 01 | `ORIGINAL` | Preprocessing: the original, after EXIF, alpha, flatten and colour profile (exif+alpha+flat+color-profile) |
+| 01 | `ORIGINAL` | Preprocessing: the original after EXIF rotation and flattening onto white, saved before the colour-profile conversion |
 | 02 | `LETTERBOX` | Preprocessing: the flat-bar check on the original. Emitted for every image |
 | 03 | `TRIM` | Preprocessing: the two trims on the colour-balanced working copy. Emitted for every image |
 | 10 | `PRIMARY` | Shot classifier: the model input; 11, 12 and 15 follow from it |
@@ -21,8 +21,9 @@ What each stage number in `core::trace::stage` writes as `<stem>  -  <NN>.jpg`.
   bright rest is where texture is measured.
 * **03, the trims.** Cyan = trim 1's tight box. Yellow = trim 2's tight box (drawn only when it
   replaced trim 1). Green = the backed-off crop BiRefNet is shown.
-* **10 and up, the model.** 10 = model input; +1 = ImageNet-normalised input; +2 = raw logits, with
-  L=0 → 128, L<0 → 0-127, L>0 → 129-255; +5 = segmask at working resolution.
+* **10 and up, the model.** 10 = model input; +1 = ImageNet-normalised input; +2 = raw logits,
+  stretched per image so the lowest becomes black and the highest white; +5 = segmask at the size of
+  the model input (the optimiser's crop), before it is pasted back into the full frame.
 * **90, the plan view.** Subject box (cyan), R1's planned square (yellow), grey = invented area, and
   semi-transparent edge bars for the gate/verdict: red = touches, orange = gated but cleared. Subject
   and square are optional: a missing verdict or an impossible plan still produce a useful picture.

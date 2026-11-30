@@ -113,7 +113,8 @@ pub struct Instance {
 /// Abstraction over the BiRefNet segmentation model, so the gate/refine
 /// logic doesn't hard-depend on a specific ONNX runtime binding.
 pub trait SegmentationModel {
-    /// `image` is the preprocessor's working-resolution RGB output.
+    /// `image` is the picture the model is shown: in the pipeline, the optimiser's crop
+    /// (`Prepared::model_input`).
     ///
     /// `Err` means no verdict (failed inference, unusable output), not "touches no edge": the image
     /// takes its no-verdict route and the batch goes on, no panic. See

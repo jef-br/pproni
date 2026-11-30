@@ -23,6 +23,10 @@ single-file run. Snapshot names (`<stem>___<moduleindex>_<substep>_<TAG>.png`) f
 [run_dir tag protocol](../../diagrams/run-dir-tag-protocol.md): sorting them alphabetically
 reproduces pipeline order, and the flat output keeps each image's files together.
 
+* run_dir skips the preprocessor: the model sees the opened file as it is.
+* That file serves as both the working and the original image.
+* The gate band is a fixed 20 pixels.
+
 ## run_dir: the shot code
 Partial: the BG type comes later.
 
@@ -47,8 +51,13 @@ Both harnesses get the ONNX Runtime from `core::runtime::onnxruntime_dylib()`, t
 makes: the embedded DirectML build, unpacked to a per-user cache folder (see
 [5. Single hardened exe](../05-single-exe.md)). So a run here uses the same runtime and the same
 graphics card, else the CPU, as the shipped exe, and no loose `onnxruntime.dll` is needed in the
-repo. The path is always a full path, so the OS library search never reaches System32's own, older
-`onnxruntime.dll`. `ORT_DYLIB_PATH` still overrides it, exactly as for the exe.
+repo.
 
-`inspect_birefnet` reads a model *file*; its default is the file `build.rs` embeds
+* `ORT_DYLIB_PATH` sets the runtime when it names a file that exists, for the harnesses and the exe
+  alike.
+* That path is used as written: a relative path is read from the current folder.
+* Without it, the unpacked copy is loaded by its full path, so Windows never picks up System32's
+  own, older `onnxruntime.dll`.
+
+`inspect_birefnet` reads a model *file*; its default is the file `birefnet.rs` embeds
 (`models/birefnet_512_nodeform_op19.onnx`). Change both together.

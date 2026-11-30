@@ -34,7 +34,8 @@ pub(crate) use yunet_model_path;
 // as original-image pixels, unscaled (docs/architecture/modules/core-processor-routes-center-and-stretch.md).
 // See docs/architecture/01-why-two-resolutions.md.
 
-/// Longest side of the working-resolution copy the segmentation model runs on.
+/// Longest side of the working-resolution copy. The segmentation model sees only the optimiser's
+/// crop of it.
 pub const WORKING_SIZE: u32 = 1024;
 
 /// Pass 1 and 2 band width: an edge is worth refining when foreground appears within this many
