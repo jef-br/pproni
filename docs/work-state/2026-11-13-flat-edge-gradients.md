@@ -72,6 +72,8 @@ Built on branch `flat-bg-gradients` from the user's hand-made targets (23 shoe p
 
 ## Open (2026-11-19)
 * The solid-background look's threshold (steepest step 0.5) rests on three images (34, 51, the loafers 104388854_det3).
+
+## Diagram (done 2026-11-19)
 * The diagram `JBA2B` was synced on 2026-11-19 (one node per struct and enum, each linked to its `.rs` file). Types
   used in another part of Pproni, like `Shot` or `Mask`, link only to their defining file; the long cross-lane lines
   are not drawn.
@@ -79,9 +81,10 @@ Built on branch `flat-bg-gradients` from the user's hand-made targets (23 shoe p
 ## The solid-background look (user, 2026-11-19)
 * Core 51 (wrinkled paper) stayed botched after the patch fill: the jagged part is the stretched overhang, not the
   gaps. The user's idea: paint everything but the product in the predominant background colour, keeping the
-  product (mask + 2 px, 1 px feather) and the soft shadow under it. The shadow band is the user's recipe: mask
-  moved down 40 px minus the mask, 40 px blur down, 20 px Gaussian, 100% next to the mask, black ramp from 33% to
-  66% of the mask's height. Sizes are shares of the canvas (2% and 1% of a 2000 px side).
+  product (the mask plus a margin of `R1_SOLID_MARGIN_PX`, feathered by `R1_SOLID_FEATHER_SIGMA`, both in the
+  mask's pixels) and the soft shadow under it. The shadow band is the user's recipe: mask moved down 40 px minus
+  the mask, 40 px blur down, 20 px Gaussian, 100% next to the mask, black ramp from 33% to 66% of the mask's
+  height. Sizes are shares of the canvas (2% and 1% of a 2000 px side).
 * Isolation (user said yes): flat gate flat + no BGC + a grazed edge + steepest step above 0.5. Measured: 34 (smooth
   floor) 0.36, 51 0.64, loafers 104388854_det3 0.62. Other measures (colour share, luma spread) ranked 34 as less flat
   than 51 and were dropped. Only three images pass the first three tests, so the threshold rests on little data.

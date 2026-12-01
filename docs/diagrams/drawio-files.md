@@ -38,7 +38,9 @@ too.
 
 ## Naming
 
-kebab-case, one diagram per concern, e.g. `pipeline-overview.drawio.svg`.
+The JBA2B diagram describes the end-to-end flow.
+
+If a new diagram is needed, the filename should be in kebab-case and each concern should have a separate diagram.
 
 ## Asking Claude to look at a diagram
 
