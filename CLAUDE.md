@@ -8,7 +8,7 @@ All docs start at `docs/TOC-PProni.md` (an Obsidian vault; every folder has its 
 `cargo build --release` produces the single main exe and nothing else: the two `.onnx` models (in
 `models/`, embedded as they are) and one runtime,
 `onnxruntime-directml.dll` (the DirectML build of ONNX Runtime; unpacked at startup to a per-user
-`pproni-*` cache file) are compiled in, and a missing one breaks the *build*, not the run. The exe
+`pproni\pproni.dll` cache file) are compiled in, and a missing one breaks the *build*, not the run. The exe
 never relies on an ONNX Runtime installed on the PC. The one Windows part it uses is `DirectML.dll`
 (in Windows 10 1903 and newer); without it the model runs on the CPU. Windows only, never Linux.
 How, why, and the clean finish: `docs/architecture/05-single-exe.md`.

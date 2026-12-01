@@ -33,31 +33,31 @@ pub fn onnxruntime_dylib() -> Result<PathBuf, String> {
     extract_embedded()
 }
 
-/// Write the embedded files to `<base>/pproni-<tag>/`, reusing any already there at the right size.
+/// Write the embedded files to `<base>/pproni/`, reusing any already there with the same hash;
+/// a file with a different hash is overwritten by the exe's own copy.
 /// `<base>` is the first writable of `%LOCALAPPDATA%`, the system temp dir and the exe's own
 /// directory, so a machine with an unset or read-only `TEMP` still starts.
 fn extract_embedded() -> Result<PathBuf, String> {
-    let subdir = format!("pproni-{}", cache_tag());
+    let subdir = "pproni";
     let mut last_err = String::from("no writable directory for the ONNX Runtime");
+    let files: Vec<(&str, &[u8], u64)> =
+        embedded_files().iter().map(|&(name, bytes)| (name, bytes, hash(bytes))).collect();
 
     'bases: for base in candidate_bases() {
-        let dir = base.join(&subdir);
+        let dir = base.join(subdir);
 
-        let present = |name: &str, bytes: &[u8]| {
-            fs::metadata(dir.join(name)).map(|m| m.len()).ok() == Some(bytes.len() as u64)
-        };
-        if embedded_files().iter().all(|(name, bytes)| present(name, bytes)) {
+        if files.iter().all(|&(name, _, want)| same_on_disk(&dir.join(name), want)) {
             return Ok(dir.join(DYLIB_NAME));
         }
         if let Err(e) = fs::create_dir_all(&dir).map_err(|e| e.to_string()) {
             last_err = format!("create {}: {e}", dir.display());
             continue;
         }
-        for (name, bytes) in embedded_files() {
-            if present(name, bytes) {
+        for &(name, bytes, want) in &files {
+            if same_on_disk(&dir.join(name), want) {
                 continue;
             }
-            if let Err(e) = write_atomically(&dir, name, bytes) {
+            if let Err(e) = write_atomically(&dir, name, bytes, want) {
                 last_err = e;
                 continue 'bases;
             }
@@ -84,7 +84,7 @@ fn candidate_bases() -> Vec<PathBuf> {
 /// Write to a uniquely named sibling, then rename into place. A half-written
 /// file never carries the final name, and concurrent Pproni processes racing on
 /// the same target are harmless — the loser sees the winner's finished file.
-fn write_atomically(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+fn write_atomically(dir: &Path, name: &str, bytes: &[u8], want: u64) -> Result<(), String> {
     let dest = dir.join(name);
     let tmp = dir.join(format!("{}.{}.tmp", name, std::process::id()));
 
@@ -97,8 +97,7 @@ fn write_atomically(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> 
 
     match fs::rename(&tmp, &dest) {
         Ok(()) => Ok(()),
-        Err(_) if fs::metadata(&dest).map(|m| m.len()).ok() == Some(bytes.len() as u64) =>
-        {
+        Err(_) if same_on_disk(&dest, want) => {
             let _ = fs::remove_file(&tmp);
             Ok(())
         }
@@ -109,22 +108,17 @@ fn write_atomically(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> 
     }
 }
 
-/// A short hex tag for this exact runtime build, distinct whenever the embedded DLL changes.
-fn cache_tag() -> String {
-    const SAMPLE: usize = 4096;
-    let n = DYLIB_BYTES.len();
+/// True when the file at `path` exists and its hash is `want`.
+fn same_on_disk(path: &Path, want: u64) -> bool {
+    fs::read(path).map(|d| hash(&d) == want).unwrap_or(false)
+}
 
+/// FNV-1a over every byte. Only used to tell two copies of the runtime apart, within one run.
+fn hash(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
-    let mut feed = |bytes: &[u8]| {
-        for &b in bytes {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x100000001b3);
-        }
-    };
-    feed(&(n as u64).to_le_bytes());
-    feed(&DYLIB_BYTES[..SAMPLE.min(n)]);
-    feed(&DYLIB_BYTES[n / 2..(n / 2 + SAMPLE).min(n)]);
-    feed(&DYLIB_BYTES[n.saturating_sub(SAMPLE)..]);
-
-    format!("{n:x}-{h:016x}")
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
 }
