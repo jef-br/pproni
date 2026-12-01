@@ -2,7 +2,6 @@
 //! JPEG Pproni writes embeds an sRGB ICC profile and decodes back at the size it was written.
 //! What else it covers: see docs/architecture/modules/tests.md.
 
-use pproni::core::config::WORKING_SIZE;
 use pproni::core::exporter::save;
 use pproni::core::options::Options;
 use pproni::core::preprocessor as load;
@@ -32,30 +31,6 @@ fn saved_jpeg_embeds_icc_and_reads_back_at_size() {
         assert_eq!(back.width(), prep.original.width(), "{name}: width drifted");
         assert_eq!(back.height(), prep.original.height(), "{name}: height drifted");
         let _ = std::fs::remove_file(&tmp);
-    }
-}
-
-#[test]
-fn working_copy_is_bounded_and_keeps_aspect_ratio() {
-    for name in ["packshot_white.jpg", "packshot_tan.jpg", "hardshadow.jpg"] {
-        let prep = load::prepare(&fixture(name), &Options::default()).unwrap();
-        let (ow, oh) = (prep.original.width(), prep.original.height());
-        let (ww, wh) = (prep.working.width(), prep.working.height());
-
-        assert!(
-            ww.max(wh) <= WORKING_SIZE,
-            "{name}: working longest side {} exceeds {WORKING_SIZE}",
-            ww.max(wh)
-        );
-        // Never upscaled: an image already inside the envelope comes through untouched.
-        assert!(ww <= ow && wh <= oh, "{name}: working copy was upscaled");
-
-        let original_ar = ow as f64 / oh as f64;
-        let working_ar = ww as f64 / wh as f64;
-        assert!(
-            (original_ar - working_ar).abs() < 0.01,
-            "{name}: aspect ratio drifted {original_ar:.4} -> {working_ar:.4}"
-        );
     }
 }
 

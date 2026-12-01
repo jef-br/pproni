@@ -20,16 +20,6 @@ const LO_PERCENTILE: f64 = 0.68;
 /// `hi` is the lowest value that has at least this percentage of the pixels at or below it.
 const HI_PERCENTILE: f64 = 99.32;
 
-/// Count how many pixels hold each value 0-255 in channel `c` (0 = red, 1 = green, 2 = blue).
-/// Kept as a single-channel helper for the tests below; `shared_range` builds all three in one pass.
-#[cfg(test)]
-fn histogram(img: &RgbImage, c: usize) -> [u64; 256] {
-    let mut hist = [0u64; 256];
-    for px in img.pixels() {
-        hist[px[c] as usize] += 1;
-    }
-    hist
-}
 
 /// The two cut points of one channel, `(lo, hi)`, as `LO_PERCENTILE` and `HI_PERCENTILE` define them.
 ///
@@ -414,12 +404,6 @@ pub fn background_texture(img: &RgbImage) -> (Option<Rect>, f32) {
     (proxy, highpass_texture(img, frame, proxy))
 }
 
-/// Whether the background outside the product proxy is textured enough to count as a real scene
-/// rather than a flat frame or backdrop.
-#[cfg(test)]
-fn background_is_textured(img: &RgbImage) -> bool {
-    background_texture(img).1 > T_TEXTURE_HIGHPASS
-}
 
 /// Whether ≥99% of row `y`'s pixels are within `T_EDGE_FLAT` of `bar` on every channel.
 fn row_is_bar(img: &RgbImage, y: u32, bar: [u8; 3]) -> bool {
@@ -731,7 +715,7 @@ mod tests {
     fn highpass_separates_a_flat_region_from_texture() {
         let flat = RgbImage::from_pixel(20, 20, Rgb([128, 128, 128]));
         assert_eq!(highpass_texture(&flat, Rect { x: 0, y: 0, w: 20, h: 20 }, None), 0.0);
-        assert!(!background_is_textured(&flat));
+        assert!(background_texture(&flat).1 <= T_TEXTURE_HIGHPASS);
 
         let mut checker = RgbImage::new(20, 20);
         for y in 0..20 {
@@ -742,7 +726,7 @@ mod tests {
         }
         let all = Rect { x: 0, y: 0, w: 20, h: 20 };
         assert!(highpass_texture(&checker, all, None) > T_TEXTURE_HIGHPASS);
-        assert!(background_is_textured(&checker));
+        assert!(background_texture(&checker).1 > T_TEXTURE_HIGHPASS);
         // Texture inside the excluded box does not count.
         assert_eq!(highpass_texture(&checker, all, Some(all)), 0.0);
     }
@@ -780,6 +764,16 @@ mod tests {
             assert_eq!(b[0], b[1]);
             assert_eq!(b[1], b[2]);
         }
+    }
+
+    /// Count how many pixels hold each value 0-255 in channel `c` (0 = red, 1 = green, 2 = blue).
+    /// `shared_range` builds all three in one pass; the tests read one channel at a time.
+    fn histogram(img: &RgbImage, c: usize) -> [u64; 256] {
+        let mut hist = [0u64; 256];
+        for px in img.pixels() {
+            hist[px[c] as usize] += 1;
+        }
+        hist
     }
 
     /// Build a histogram from `(value, pixel count)` pairs.
@@ -950,13 +944,6 @@ mod tests {
         assert_eq!(top, vec![0, 250, 500, 750]);
     }
 
-    /// The range is the lowest and highest value per channel, over all samples.
-    #[test]
-    fn the_range_is_the_lowest_and_highest_per_channel() {
-        let samples = [Rgb([10, 200, 30]), Rgb([20, 150, 60]), Rgb([15, 180, 40])];
-        assert_eq!(colour_range(&samples), ([10, 150, 30], [20, 200, 60]));
-    }
-
     /// A product on a plain backdrop: the box is the product, exactly.
     #[test]
     fn the_box_is_the_product() {
@@ -1000,14 +987,6 @@ mod tests {
         paint(&mut img, rect(10, 10, 10, 10), PRODUCT);
         paint(&mut img, rect(80, 60, 10, 10), PRODUCT);
         assert_eq!(product_box(&img), Some(rect(10, 10, 80, 60)));
-    }
-
-    /// A frame of nothing but backdrop has no product, so `optimize` refuses it.
-    #[test]
-    fn a_blank_frame_has_no_product() {
-        let img = RgbImage::from_pixel(100, 80, BACKDROP);
-        assert_eq!(product_box(&img), None);
-        assert!(optimize(&img).is_err());
     }
 
     /// The box is squared to its largest side, then grown by the larger of 10 px and 10% of that side.

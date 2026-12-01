@@ -267,7 +267,7 @@ mod tests {
         let subject = Shot { class: &class, mask, bgc }.subject_bbox().expect("a subject");
         let plan = SquarePlan::new(subject, config::R1_MARGIN, Pins::NONE).expect("a legal square");
         let silhouette = Silhouette::from_mask(mask, img.width(), img.height(), 2);
-        compose::compose(img, &plan, &silhouette, bgc, None, None)
+        compose::compose_with_holes(img, &plan, &silhouette, bgc, None, None).0
     }
 
     #[test]
@@ -399,8 +399,8 @@ mod tests {
     }
 
     #[test]
-    fn on_a_flat_background_the_stretch_starts_at_the_subjects_box_not_the_grown_silhouette() {
-        // Same scene as the ramp test above. The grown silhouette (2 px) would start the band at source
+    fn with_a_flat_box_the_stretch_starts_at_the_subjects_box_not_the_grown_silhouette() {
+        // Same scene as the ramp test above, run the way a flat background is (`flat_box` set). The grown silhouette (2 px) would start the band at source
         // column 18; the box starts it at column 20, so columns 18 and 19 become stretch source.
         let mut img = RgbImage::new(120, 400);
         for y in 0..400 {
@@ -420,7 +420,7 @@ mod tests {
         let subject = Shot { class: &class, mask: &mask, bgc: None }.subject_bbox().expect("a subject");
         let plan = SquarePlan::new(subject, config::R1_MARGIN, Pins::NONE).expect("a legal square");
         let silhouette = Silhouette::from_mask(&mask, 120, 400, 2);
-        let out = compose::compose(&img, &plan, &silhouette, None, Some(subject), None);
+        let out = compose::compose_with_holes(&img, &plan, &silhouette, None, Some(subject), None).0;
 
         // Square starts 49 columns left of the image and 91 rows down: the box starts at output column 69.
         let row = out.height() / 2;

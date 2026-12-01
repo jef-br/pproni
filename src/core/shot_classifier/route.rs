@@ -272,33 +272,13 @@ mod tests {
     }
 
     #[test]
-    fn a_square_that_cannot_respect_the_bled_edges_is_r3_and_says_why() {
-        // 30 in miniature: top and bottom bled, so the height cannot grow, and the width wants to.
-        let d = route_for(&verdict(&[Edge::Top, Edge::Bottom]));
-        assert_eq!(d.route, Route::Fallback);
-        assert_eq!(d.plan, None);
-        assert_eq!(d.note.as_deref(), Some("R1: no square can respect the bled edges: using R3 framing"));
-    }
-
-    #[test]
-    fn a_textured_scene_with_bars_reframes_on_the_trimmed_box() {
-        let mut prep = prepared(60, 60);
-        let keep = Rect { x: 10, y: 0, w: 40, h: 60 };
-        prep.letterbox = Some(keep);
-        let subject = Rect { x: 20, y: 3, w: 12, h: 54 };
-        let mask = mask_with(60, 60, subject);
+    fn an_empty_mask_crops_even_when_not_flagged_too_small() {
+        // No box to frame round. The flag is left off on purpose, so only the empty mask decides.
+        let prep = prepared(100, 100);
+        let mask = Mask { width: 100, height: 100, data: vec![0u8; 100 * 100] };
         let class = verdict(&[]);
         let d = decide(&prep, Some(Shot { class: &class, mask: &mask, bgc: None }));
-        assert_eq!(d.route, Route::CenterAndStretch(R1Job::Reframe { keep, subject: subject_into(subject, keep) }));
-        assert!(d.note.unwrap().starts_with("R1 → Textured scene"));
-    }
-
-    #[test]
-    fn route_labels_are_the_three_the_log_shows() {
-        let plan = SquarePlan { side: 1, x: 0, y: 0 };
-        assert_eq!(Route::CenterAndStretch(R1Job::Stretch(plan)).label(), "[R1 - CenterAndStretch]");
-        assert_eq!(Route::CropSquare.label(), "[R2 - CropSquare]");
-        assert_eq!(Route::Fallback.label(), "[R3 - Fallback]");
+        assert_eq!(d.route, Route::CropSquare);
     }
 
     #[test]

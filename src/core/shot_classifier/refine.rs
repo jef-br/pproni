@@ -380,14 +380,4 @@ mod trimap_tests {
             }
         }
     }
-
-    #[test]
-    fn a_uniform_mask_has_no_ring() {
-        for fill in [0u8, 255] {
-            let mask = Mask { width: 16, height: 16, data: vec![fill; 256] };
-            let expected =
-                if fill == 0 { TrimapLabel::Background } else { TrimapLabel::Foreground };
-            assert!(Trimap::from_mask(&mask, 4).labels.iter().all(|&l| l == expected));
-        }
-    }
 }

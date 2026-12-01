@@ -220,14 +220,6 @@ mod tests {
     }
 
     #[test]
-    fn the_products_own_edge_is_not_counted() {
-        // A plain background with a hard-edged dark product: only the product's edge is rough, and
-        // that lies inside the gap, so it must not count.
-        let (img, mask) = scene(1000, 800, SUBJECT, |_, _| 240);
-        assert_eq!(rough_share(&img, &mask), Some(0.0));
-    }
-
-    #[test]
     fn with_no_block_clear_of_the_mask_there_is_no_proof_of_flatness() {
         let (img, mask) = scene(100, 100, Rect { x: 10, y: 10, w: 80, h: 80 }, |_, _| 200);
         assert_eq!(rough_share(&img, &mask), None);

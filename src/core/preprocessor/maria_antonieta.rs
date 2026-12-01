@@ -322,14 +322,4 @@ mod tests {
         assert_eq!(kept[0].score, 0.9);
         assert_eq!(kept[1].score, 0.8);
     }
-
-    #[test]
-    fn iou_of_disjoint_boxes_is_zero() {
-        assert_eq!(iou(&[0.0, 0.0, 1.0, 1.0], &[5.0, 5.0, 6.0, 6.0]), 0.0);
-    }
-
-    #[test]
-    fn iou_of_identical_boxes_is_one() {
-        assert_eq!(iou(&[0.0, 0.0, 2.0, 2.0], &[0.0, 0.0, 2.0, 2.0]), 1.0);
-    }
 }

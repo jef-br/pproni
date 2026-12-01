@@ -65,9 +65,9 @@ mod tests {
     }
 
     #[test]
-    fn a_mask_over_the_floor_is_kept_however_plain_the_backdrop() {
-        // Coverage is the whole test — the backdrop plays no part in it. 10% of the frame, which
-        // sits between 30's 4.4% and the 13.5% of the smallest mask that framed correctly.
+    fn a_mask_over_the_coverage_floor_is_kept_however_small_the_original() {
+        // 10% of the frame, which sits between 30's 4.4% and the 13.5% of the smallest mask that
+        // framed correctly. The original's longest side is 100, well under 733: never asked.
         let img = RgbImage::from_pixel(100, 100, image::Rgb([255, 255, 255]));
         let mut mask = Mask { width: 100, height: 100, data: vec![0; 100 * 100] };
         for y in 45..55 {
@@ -98,18 +98,5 @@ mod tests {
         assert!(thin_mask_too_small(100, 732), "732 px is still too small");
         // The same mask on a small original is plainly too small.
         assert!(thin_mask_too_small(100, 100));
-    }
-
-    #[test]
-    fn the_longest_side_is_never_asked_when_the_coverage_is_enough() {
-        // 10% of the frame on a tiny original (longest side 100, well under 733): still a subject.
-        let img = RgbImage::from_pixel(100, 100, image::Rgb([255, 255, 255]));
-        let mut mask = Mask { width: 100, height: 100, data: vec![0; 100 * 100] };
-        for y in 45..55 {
-            for x in 0..100 {
-                mask.data[y * 100 + x] = 255;
-            }
-        }
-        assert!(!mask_too_small(&img, &img, &mask));
     }
 }

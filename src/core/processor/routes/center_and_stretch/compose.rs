@@ -17,18 +17,8 @@ use crate::core::shot_classifier::{geometry::Rect, Edge};
 /// whole strip between the box and the border; `None` keeps the grown silhouette's per-line band.
 /// `blocked` lists the lines the product grazes, which are not stretched but
 /// filled from the lines either side (`grazes`).
-pub fn compose(
-    src: &RgbImage,
-    plan: &SquarePlan,
-    silhouette: &super::Silhouette,
-    bgc: Option<Rgb<u8>>,
-    flat_box: Option<Rect>,
-    blocked: Option<&super::grazes::Blocked>,
-) -> RgbImage {
-    compose_with_holes(src, plan, silhouette, bgc, flat_box, blocked).0
-}
-
-/// [`compose`], and the gaps for the patch fill ([`super::patch`]): one flag per canvas pixel, row by
+///
+/// Also returns the gaps for the patch fill ([`super::patch`]): one flag per canvas pixel, row by
 /// row, set on the overhang of every blocked line of an edge `blocked.patch` names. Those pixels hold a
 /// plain placeholder fill meanwhile. Empty when there is no gap.
 pub fn compose_with_holes(
@@ -443,17 +433,6 @@ fn borrow_neighbour_lines(
 mod tests {
     use super::*;
 
-    // /// A `w x h` picture whose red channel is the column index, so a read shows where it came from.
-    // fn ramp(w: u32, h: u32) -> RgbImage {
-    //     let mut img = RgbImage::new(w, h);
-    //     for y in 0..h {
-    //         for x in 0..w {
-    //             img.put_pixel(x, y, Rgb([x as u8, 100, 100]));
-    //         }
-    //     }
-    //     img
-    // }
-
     fn reds(seg: &[Rgb<u8>]) -> Vec<u8> {
         seg.iter().map(|p| p[0]).collect()
     }
@@ -635,7 +614,7 @@ mod tests {
         let blocked = [false, false, true, true, true, false, false];
         let job = EdgeJob { edge: Edge::Left, first: 0, bands: &bands, real: (4, 10), blocked: Some(&blocked), patch: false, holes: None };
         stretch_edge(&mut canvas, &job, None);
-        // Between rows 1 and 5 (100 and 200) the overhang ramps: 125, 150, 175, give or take the fill's noise.
+        // Between rows 1 and 5 (100 and 200) the overhang ramps: 125, 150, 175 exactly (the fill adds no noise).
         for (y, want) in [(2u32, 125i32), (3, 150), (4, 175)] {
             for x in 0..4u32 {
                 let v = canvas.get_pixel(x, y)[0] as i32;
@@ -647,7 +626,7 @@ mod tests {
         assert_eq!(canvas.get_pixel(0, 1)[0], 100);
         assert_eq!(canvas.get_pixel(0, 5)[0], 200);
 
-        // Same colour both sides: that colour (give or take the noise). One side only: a copy of it.
+        // Same colour both sides: exactly that colour. One side only: a copy of it.
         let mut canvas = RgbImage::from_pixel(10, 7, Rgb([90, 90, 90]));
         let blocked = [true, true, false, false, false, true, true];
         let job = EdgeJob { edge: Edge::Left, first: 0, bands: &bands, real: (4, 10), blocked: Some(&blocked), patch: false, holes: None };

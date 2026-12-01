@@ -320,7 +320,7 @@ mod tests {
         let subject = mask.bounds().expect("a subject");
         let plan = SquarePlan::new(subject, config::R1_MARGIN, Pins::NONE).expect("a legal square");
         let silhouette = Silhouette::from_mask(mask, img.width(), img.height(), 2);
-        let before = compose::compose(img, &plan, &silhouette, None, Some(subject), None);
+        let before = compose::compose_with_holes(img, &plan, &silhouette, None, Some(subject), None).0;
         let mut after = before.clone();
         let sq = Square { plan, subject, original: img.dimensions(), mask, blocked: None };
         let painted = blend(&mut after, &sq);

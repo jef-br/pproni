@@ -517,7 +517,7 @@ mod tests {
         for y in 30..40 {
             for x in 40..70 {
                 let p = img.get_pixel(x, y);
-                assert!(p[0] < 160 && p[0] > 80, "({x}, {y}) is {p:?}: red or empty, not the grey background");
+                assert!(p[0] < 160 && p[0] > 80, "({x}, {y}) is {p:?}: should be the grey background, not red or empty");
             }
         }
     }

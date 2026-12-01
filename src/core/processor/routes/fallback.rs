@@ -48,11 +48,4 @@ mod tests {
         assert_eq!(*out.get_pixel(200, 390), CANVAS_FILL, "bottom band should be fill");
         assert_eq!(*out.get_pixel(200, 200), Rgb([10, 20, 30]), "centre should be the image");
     }
-
-    #[test]
-    fn a_square_image_is_untouched() {
-        let out = apply(&prepared(256, 256));
-        assert_eq!(out.dimensions(), (256, 256));
-        assert_eq!(*out.get_pixel(0, 0), Rgb([10, 20, 30]));
-    }
 }

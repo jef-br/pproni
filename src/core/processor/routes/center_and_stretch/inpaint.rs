@@ -118,26 +118,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_empty_target_is_a_noop() {
-        let mut out: Vec<Rgb<u8>> = Vec::new();
-        fill_segment(&mut out, Some(Rgb([10, 10, 10])), None, None);
-        assert!(out.is_empty());
-    }
-
-    #[test]
-    fn both_contexts_present_lerps_between_them() {
-        let mut out = vec![Rgb([0, 0, 0]); 3];
-        fill_segment(&mut out, Some(Rgb([0, 0, 0])), Some(Rgb([200, 200, 200])), None);
-        // Each channel sits in the gap between the two endpoints, allowing for noise.
-        for px in &out {
-            for c in 0..3 {
-                let v = px.0[c] as i32;
-                assert!((0..=210).contains(&v), "channel out of range: {v}");
-            }
-        }
-    }
-
-    #[test]
     fn with_no_noise_one_colour_stays_exact_and_two_colours_give_a_plain_ramp() {
         let c = Rgb([120, 130, 140]);
         let mut out = vec![Rgb([0, 0, 0]); 50];

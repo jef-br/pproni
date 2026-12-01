@@ -194,9 +194,7 @@ mod tests {
     /// Cropping takes the part inside the region and moves it to the origin.
     #[test]
     fn a_cropped_mask_is_the_part_inside_the_region_at_the_origin() {
-        let mask = Mask { width: 10, height: 10, data: vec![0; 100] }
-            .pasted_into(10, 10, 0, 0);
-        let mut mask = mask;
+        let mut mask = Mask { width: 10, height: 10, data: vec![0; 100] };
         for y in 2..5 {
             for x in 3..7 {
                 mask.data[y * 10 + x] = 255;
