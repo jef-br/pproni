@@ -20,7 +20,14 @@ use std::path::Path;
 pub fn process_file(input: &Path, output: &Path, backup: &Path, options: &Options) -> Result<(), String> {
     let _trace = trace::begin(output);
     let mut prep = preprocessor::prepare(input, options)?;
+    // KO: too small to process, so it fails and the batch leaves it in INPUT.
+    // See docs/specs/05-routing.md.
+    check_ko("source image", prep.original.width().max(prep.original.height()), UPSCALE)?;
+    check_ko("trimmed image", longest_in_original(&prep, prep.trims.first), UPSCALE)?;
     let mut classified = classify(&prep);
+    if let Some((class, mask)) = &classified {
+        check_mask_ko(&prep, class, mask)?;
+    }
 
     // Headcut (`maria_antonieta`): cut above the philtrum, then a Peel-style rebuild (original,
     // working and mask cropped, the edge judge re-run, no second BiRefNet pass).
@@ -304,6 +311,41 @@ fn mask_bounds(mask: &Mask) -> Option<Rect> {
     (x0 != u32::MAX).then(|| Rect::from_bounds(x0, y0, x1, y1))
 }
 
+/// The most the exporter may scale a source up.
+const UPSCALE: f32 = 1.0 + config::UPSCALE_MAX;
+
+/// KO: `Err` unless `longest_px` (full-resolution pixels) × `factor` reaches `MIN_SIZE`.
+fn check_ko(what: &str, longest_px: u32, factor: f32) -> Result<(), String> {
+    let reach = longest_px as f32 * factor;
+    if reach < config::MIN_SIZE as f32 {
+        return Err(format!(
+            "too small (KO): {what} longest side {longest_px} px × {factor:.3} = {reach:.0} px, under MIN_SIZE {} px",
+            config::MIN_SIZE
+        ));
+    }
+    Ok(())
+}
+
+/// KO on the segmask's box, counting R1's margin round it. A mask R2 already takes as too small (an
+/// empty one included) is not checked: it goes to R2 as before, and only the trimmed image's size
+/// counts for it.
+fn check_mask_ko(prep: &Prepared, class: &ShotClassification, mask: &Mask) -> Result<(), String> {
+    if class.mask_too_small {
+        return Ok(());
+    }
+    match mask_bounds(mask) {
+        Some(b) => check_ko("segmask", longest_in_original(prep, b), UPSCALE * (1.0 + config::R1_MARGIN)),
+        None => Ok(()),
+    }
+}
+
+/// `r`'s longest side (`working` coordinates) in `original` pixels.
+fn longest_in_original(prep: &Prepared, r: Rect) -> u32 {
+    let original = prep.original.width().max(prep.original.height()) as f32;
+    let working = prep.working.width().max(prep.working.height()).max(1) as f32;
+    (r.w.max(r.h) as f32 * original / working).round() as u32
+}
+
 /// The one shared model instance.
 ///
 /// `batch::run` fans `process_file` across cores with rayon, so this must not load per image — the
@@ -450,9 +492,9 @@ mod tests {
         assert!(headcut_eligible(&mk(vec![Edge::Top])));
         // 0001 — Left touched, Right free: gate passes.
         assert!(headcut_eligible(&mk(vec![Edge::Left])));
-        // 0010 — Right touched, Left free: gate passes.
+        // 0100 — Right touched, Left free: gate passes.
         assert!(headcut_eligible(&mk(vec![Edge::Right])));
-        // 1010 — Top + Right: Left free, gate passes.
+        // 1100 — Top + Right: Left free, gate passes.
         assert!(headcut_eligible(&mk(vec![Edge::Top, Edge::Right])));
 
         // 0101 — Left + Right: both pinned, gate refuses.
@@ -464,6 +506,86 @@ mod tests {
             Edge::Bottom,
             Edge::Left
         ])));
+    }
+
+    /// A 2000x1000 original with a 1000x500 working copy (scale 2), trim 1 box `first`.
+    fn ko_prep(first: Rect) -> Prepared {
+        Prepared {
+            original: image::RgbImage::new(2000, 1000),
+            working: image::RgbImage::new(1000, 500),
+            model_input: image::RgbImage::new(1, 1),
+            crop: Rect { x: 0, y: 0, w: 1000, h: 500 },
+            trims: Trims { first, second: None },
+            framing: Framing::Free,
+            letterbox: None,
+        }
+    }
+
+    /// A mask of `w`x`h` with the box `on` set.
+    fn ko_mask(w: u32, h: u32, on: Option<Rect>) -> Mask {
+        let mut data = vec![0u8; (w * h) as usize];
+        if let Some(r) = on {
+            for y in r.y..r.y + r.h {
+                for x in r.x..r.x + r.w {
+                    data[(y * w + x) as usize] = 255;
+                }
+            }
+        }
+        Mask { width: w, height: h, data }
+    }
+
+    /// The longest side `n` for which `n × factor` first reaches `MIN_SIZE`.
+    fn ko_floor(factor: f32) -> u32 {
+        (config::MIN_SIZE as f32 / factor).ceil() as u32
+    }
+
+    /// KO unless the source's longest side × `UPSCALE` reaches `MIN_SIZE`.
+    #[test]
+    fn a_source_under_the_ko_size_is_refused() {
+        let floor = ko_floor(UPSCALE);
+        assert!(check_ko("source image", 416, UPSCALE).is_err());
+        assert!(check_ko("source image", floor - 1, UPSCALE).is_err());
+        assert!(check_ko("source image", floor, UPSCALE).is_ok());
+    }
+
+    /// The trimmed image is measured in original pixels (`ko_prep` scales by 2).
+    #[test]
+    fn a_trimmed_image_under_the_ko_size_is_refused() {
+        let floor = ko_floor(UPSCALE);
+        let small = ko_prep(Rect { x: 0, y: 0, w: (floor - 2) / 2, h: 200 });
+        assert!(check_ko("trimmed image", longest_in_original(&small, small.trims.first), UPSCALE).is_err());
+        let big = ko_prep(Rect { x: 0, y: 0, w: floor.div_ceil(2), h: 200 });
+        assert!(check_ko("trimmed image", longest_in_original(&big, big.trims.first), UPSCALE).is_ok());
+    }
+
+    /// A usable mask counts R1's margin: its box × `UPSCALE` × (1 + `R1_MARGIN`) must reach `MIN_SIZE`.
+    #[test]
+    fn a_segmask_under_the_ko_size_is_refused() {
+        let floor = ko_floor(UPSCALE * (1.0 + config::R1_MARGIN));
+        let prep = ko_prep(Rect { x: 0, y: 0, w: 1000, h: 500 });
+        let class = ShotClassification::default();
+        let small = ko_mask(1000, 500, Some(Rect { x: 100, y: 100, w: (floor - 2) / 2, h: 100 }));
+        assert!(check_mask_ko(&prep, &class, &small).is_err());
+        let big = ko_mask(1000, 500, Some(Rect { x: 100, y: 100, w: floor.div_ceil(2), h: 100 }));
+        assert!(check_mask_ko(&prep, &class, &big).is_ok());
+    }
+
+    /// R2 is unchanged: an empty mask, or one R2 already takes as too small, is never KO; only the
+    /// trimmed image's size counts for it.
+    #[test]
+    fn a_mask_r2_takes_is_not_ko_only_the_trim_counts() {
+        let class = ShotClassification { mask_too_small: true, ..ShotClassification::default() };
+        let empty = ko_mask(1000, 500, None);
+        let tiny = ko_mask(1000, 500, Some(Rect { x: 100, y: 100, w: 10, h: 10 }));
+
+        let big_trim = ko_prep(Rect { x: 0, y: 0, w: 1000, h: 500 });
+        assert!(check_ko("trimmed image", longest_in_original(&big_trim, big_trim.trims.first), UPSCALE).is_ok());
+        assert!(check_mask_ko(&big_trim, &class, &empty).is_ok());
+        assert!(check_mask_ko(&big_trim, &class, &tiny).is_ok());
+        assert!(check_mask_ko(&big_trim, &ShotClassification::default(), &empty).is_ok());
+
+        let small_trim = ko_prep(Rect { x: 0, y: 0, w: 200, h: 200 });
+        assert!(check_ko("trimmed image", longest_in_original(&small_trim, small_trim.trims.first), UPSCALE).is_err());
     }
 
     #[test]

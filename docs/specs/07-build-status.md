@@ -1,4 +1,4 @@
-# 8 · Build status
+# 7 · Build status
 
 [Up: table of contents](TOC-specs.md)
 
@@ -8,6 +8,7 @@
 | Working-resolution copy | `BUILT` |
 | Shot Classifier — BiRefNet + gate/refine | `BUILT` |
 | Edge intersections | `BUILT` |
+| KO check (too small to process) | `BUILT` — see [§5](05-routing.md) |
 | Route selection (R1/R2/R3) | `BUILT` |
 | R3 · Fallback | `BUILT` |
 | R1 · Center & Stretch | `BUILT` |

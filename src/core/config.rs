@@ -121,13 +121,16 @@ pub const REFINE_CONTEXT_PX: u32 = 30;
 pub const MIN_SIZE: u32 = 800;
 /// Maximum output square side.
 pub const MAX_SIZE: u32 = 2000;
+/// The most the exporter may scale a source up, as a fraction (ticket #28). A source that cannot
+/// reach `MIN_SIZE` within `1 + UPSCALE_MAX` is KO. See docs/specs/05-routing.md.
+pub const UPSCALE_MAX: f32 = 0.40; // Max upscaling factor
 
 // ---- R1 · Center & Stretch --------------------------------------------------------------------
 
 /// Margin R1 leaves around the subject, as a fraction of the square's side: an axis with both sides
 /// free needs `extent * (1 + R1_MARGIN)`, 4.2% a side. The square is the larger of the two axes'
 /// needs (`shot_classifier::plan::SquarePlan::new`). See docs/specs/05-routing.md §5.1.
-pub const R1_MARGIN: f32 = 2.0*0.042;
+pub const R1_MARGIN: f32 = 2.0 * 0.042;
 
 /// Standard deviation of the per-channel noise added to a flat BGC/white fill, so a line with no
 /// background left to stretch does not read as a dead-flat seam against its JPEG-noisy neighbours.

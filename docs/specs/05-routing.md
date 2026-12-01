@@ -10,15 +10,25 @@ Three routes, keyed on the edge-intersection verdict ([EIX](03-eix.md)):
 | **R2** · CropSquare | no usable mask, or no room to grow | largest square already in the frame, centred |
 | **R3** · Fallback | the subject runs off two opposite edges and is too wide (or too tall) for a square; or no verdict (a model error) | the whole image, uncropped, centred on a square canvas; white bands fill the rest |
 
-**KO images will never reach routing** `PLANNED`, not yet built. A source that is too small — **KO**,
-see [§7](07-open-questions.md) Q7 — will be a *failure*, not a route: left untouched in the INPUT
-folder, as the backdrop-only case already is. Route selection will then only see processable images.
+**KO images never reach routing** `BUILT`. A source too small to process is **KO**: a *failure*,
+not a route. It stays untouched in the INPUT folder, as a backdrop-only image does.
+`core::process_file` measures three longest sides, in full-resolution pixels:
+
+| size | KO when | example |
+|---|---|---|
+| the source image | × (1 + `UPSCALE_MAX`) stays under `MIN_SIZE` | 50 |
+| the trimmed image (trim 1's box) | × (1 + `UPSCALE_MAX`) stays under `MIN_SIZE` | 40 |
+| the mask's box | × (1 + `UPSCALE_MAX`) × (1 + `R1_MARGIN`) stays under `MIN_SIZE` | none in this set |
+
+* The mask's box counts `R1_MARGIN` because R1 frames the box with that margin.
+* A mask R2 already takes (the first row of the R2 table below) is not measured: it goes to R2.
+* An empty mask is not measured either: only the trimmed image's size counts for it.
 
 R2 takes three verdicts:
 
 | verdict | why R1 cannot | example |
 |---|---|---|
-| mask covers less than `MASK_MIN_COVERAGE` of the frame, and its longest side is under `MASK_MIN_LONGEST_SIDE_PX` | nothing to frame around | 6 (0.0%), 40 (0.0%) |
+| mask covers less than `MASK_MIN_COVERAGE` of the frame, and its longest side is under `MASK_MIN_LONGEST_SIDE_PX` | nothing to frame around | 6 (0.0%) |
 | EIX `0101` — left and right bled, nothing else | the square cannot be wider than the frame, and the subject is taller than that | 3 |
 | EIX `1111` — all four bled | nowhere to put a margin, no band to stretch from | none in this set |
 

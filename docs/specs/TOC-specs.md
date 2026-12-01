@@ -23,5 +23,4 @@ diagrams for "what it should do". Status tags mark reality vs intent.
 | 4 | [Resolution & bbox policy](04-resolution-policy.md) |
 | 5 | [Detection outcomes & routing](05-routing.md) |
 | 6 | [Decisions locked](06-decisions-locked.md) |
-| 7 | [Open questions](07-open-questions.md) |
-| 8 | [Build status](08-build-status.md) |
+| 7 | [Build status](07-build-status.md) |

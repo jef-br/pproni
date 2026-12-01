@@ -14,6 +14,7 @@ load ──▶ preprocess ──▶ classify ──▶ [headcut] ──▶ frami
 |---|---|---|
 | **load** | `core::preprocessor::load` | path → `Decoded` (image + ICC profile, EXIF applied) |
 | **preprocess** | `core::preprocessor::preprocess` | `Decoded` → `Prepared` (sRGB, alpha flattened, + true-colour working copy + the optimiser's crop); `Err` for an image with nothing but backdrop |
+| *KO check* | `core::check_ko` (private, in `process_file`) | source and trimmed image before **classify**, mask box after it → `Err` when too small ([spec §5](../specs/05-routing.md)) |
 | **classify** | `core::classify` (private) | `Prepared` → `Option<(ShotClassification, Mask)>` |
 | *headcut* | `core::preprocessor::maria_antonieta` (called by `process_file`, only when `Options::enable_headcuts` is `true`) | `Prepared` + verdict → `Prepared` cut above the face + edges judged again |
 | **framing** | `core::framing::decide` (in `process_file`) | trims + mask → `Keep`, `Centre` or `Peel`; `Peel` crops the picture, `Centre` sets `Prepared::framing` |

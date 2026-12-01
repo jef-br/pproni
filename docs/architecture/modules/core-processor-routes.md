@@ -43,7 +43,7 @@ Why each of its three verdicts (decided in `shot_classifier::route::decide`) lan
 **Centred on the frame, not on the mask.** In the first case the mask is not to be trusted. In the other two the subject runs off the frame, so its box is the frame on at least one side. Either way the frame is the safer anchor.
 
 **Room left for CoG/MSR.** A CoG/MSR square is the planned refinement this leaves room for (see
-[build status](../../specs/08-build-status.md)): anchor the crop on the saliency-weighted centre rather than the
+[build status](../../specs/07-build-status.md)): anchor the crop on the saliency-weighted centre rather than the
 frame's middle.
 
 ## fallback.rs (R3)

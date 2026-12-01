@@ -18,5 +18,5 @@ Each constant's unit and owner stay at the constant in `src/core/config.rs`. Whe
 * Headcut on a bars image (`HEADCUT_BARS_*`):
   [2026-10-30: headcut on a bars image](../../work-state/2026-10-30-headcut-on-bars-image.md).
 * Output JPEG quality (`JPEG_QUALITY`): [spec §1](../../specs/01-principles.md).
-* Headcuts on or off (`PERMIT_HEADCUTS`): [spec §8](../../specs/08-build-status.md) and
+* Headcuts on or off (`PERMIT_HEADCUTS`): [spec §7](../../specs/07-build-status.md) and
   [2. Modules: app](../02-modules-app.md).
