@@ -22,9 +22,9 @@ mask is a usable subject is a separate signal, `mask_too_small` (see *What EIX i
 ## No verdict: `____`
 
 When EIX cannot be set at all, it is written as four underscores, `____`: the same width as a real
-verdict, read as "EIX is undefined". Today this happens only after a model error (an `Err` from
-the model run on that image): there is no mask, so there is nothing to check. That error is hidden
-today and the image goes to R3; fixing it is #31.
+verdict, read as "EIX is undefined". This happens only after a model error (an `Err` from the
+model run on that image): there is no mask, so there is nothing to check. The image goes to R3. In
+debug mode the error text is in the image's `log.txt`.
 
 ## How it is decided
 

@@ -1,4 +1,4 @@
-//! R3 — no square fits the subject, or no verdict (`EIX=____`, a model error, #31). Fits the
+//! R3 — no square fits the subject, or no verdict (`EIX=____`, a model error). Fits the
 //! *whole* image, uncropped and unscaled, centred on a square canvas sized to the original's longest side, the remainder filled white.
 //! See docs/architecture/modules/core-processor-routes.md.
 

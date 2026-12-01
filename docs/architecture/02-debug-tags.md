@@ -25,7 +25,7 @@ background / weighted-median foreground colours, each emitted only when sampleab
 for the spec's `:` (illegal in Windows filenames). `BGC`/`FGC` are sampled once, by
 `exporter::colors`, from the true-colour `working` copy and the mask — never from `model_input`.
 The `run_dir` dev harness uses the same code for all three tags. With no verdict (`EIX=____`) there
-is no mask, so no segmask is written. `core::preflight` aborts the run if the model won't load, so
+is no mask, so no segmask is written, and `log.txt` holds the model error's text. `core::preflight` aborts the run if the model won't load, so
 these files do not mean a broken install.
 
 `ShotClassification::mask_too_small` is a source of information: the router reads it and sends the

@@ -12,9 +12,9 @@ R3 `Route::Fallback` takes "no verdict, or no square can be planned": it fits th
 square canvas. The R1-declines case is §5.1's "Impossible case".
 
 ## What `decide` checks, in order
-`decide` takes an `Option<Shot>`. `None` is no verdict (a model error, #31) and goes straight to R3.
+`decide` takes an `Option<Shot>`. `None` is no verdict (a model error) and goes straight to R3.
 With a verdict:
-1. `mask_too_small` → R2: nothing to frame around.
+1. `mask_too_small` → R2: nothing to frame around. An empty mask is always too small, so it lands here too.
 2. Left+right bled and nothing else, or all four bled → R2: no room to frame in.
 3. Flat bars trimmed around a textured scene → R1 reframe.
 4. A square that respects the bled edges → R1 stretch; no such square → R3.

@@ -15,7 +15,7 @@ use crate::core::processor::routes::{center_and_stretch, crop_square, fallback};
 use image::RgbImage;
 
 /// What the classifier produced for one image: the edge verdict and the mask it was read from,
-/// always together. No verdict is `None` (today only a model error, #31), which goes to R3.
+/// always together. No verdict is `None` (a model error), which goes to R3.
 ///
 /// `mask` is at [`Prepared::working`] resolution (longest side ≤ `WORKING_SIZE`); routes compose
 /// from [`Prepared::original`] and cross with [`Shot::subject_bbox_in`].
@@ -102,10 +102,11 @@ pub fn decide(prep: &Prepared, shot: Option<Shot<'_>>) -> Decision {
     let decided = |route: Route, note: Option<String>| Decision { route, subject, plan, note };
 
     // Nothing to frame around: cropping to this mask would blow the speck the segmenter latched
-    // onto up to an 800px square. See docs/architecture/modules/core-processor-routes.md.
-    if class.mask_too_small {
+    // onto up to an 800px square. An empty mask (no box) is always too small, so it lands here too.
+    // See docs/architecture/modules/core-processor-routes.md.
+    let Some(subject_box) = subject.filter(|_| !class.mask_too_small) else {
         return decided(Route::CropSquare, None);
-    }
+    };
     // No room to frame in: left+right only caps the square at the frame width, and the subject is
     // taller. See docs/architecture/modules/core-processor-routes.md.
     let horizontally_boxed_in = class.touches_edges.len() == 2
@@ -115,15 +116,7 @@ pub fn decide(prep: &Prepared, shot: Option<Shot<'_>>) -> Decision {
         return decided(Route::CropSquare, None);
     }
 
-    // R1 from here, unless nothing lets it work. An empty mask has no subject to centre on: R3's
-    // safe framing beats a square around an arbitrary point. An empty mask is already sent to R2
-    // above (too small), so this is not reached in practice.
-    let Some(subject_box) = subject else {
-        return decided(
-            Route::Fallback,
-            Some("R1: the mask is empty, so there is no subject to centre on: using R3 framing".into()),
-        );
-    };
+    // R1 from here, unless nothing lets it work.
     // Textured scene with flat bars: reframe, not stretch, which smears a band across a textured
     // overhang (46). After the subject guard so the mask gives the real box. When
     // `prep.letterbox` fires: See docs/architecture/modules/core-preprocessor-optimizer.md.
@@ -285,16 +278,6 @@ mod tests {
         assert_eq!(d.route, Route::Fallback);
         assert_eq!(d.plan, None);
         assert_eq!(d.note.as_deref(), Some("R1: no square can respect the bled edges: using R3 framing"));
-    }
-
-    #[test]
-    fn an_empty_mask_falls_back_and_says_why() {
-        let prep = prepared(100, 100);
-        let mask = Mask { width: 100, height: 100, data: vec![0u8; 100 * 100] };
-        let class = verdict(&[]);
-        let d = decide(&prep, Some(Shot { class: &class, mask: &mask, bgc: None }));
-        assert_eq!(d.route, Route::Fallback);
-        assert!(d.note.unwrap().contains("the mask is empty"));
     }
 
     #[test]

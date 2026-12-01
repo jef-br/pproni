@@ -28,5 +28,4 @@
   * Output: on NVIDIA, byte-identical to the old code. On Intel, one mask file (`5_segmask.jpg`) has
     1 pixel out of 857,476 flipped at the mask threshold; the final image is the same.
   * No driver events in any run with metacommands off.
-* Still open: `core::classify` still drops a model error silently (`found.ok()?`). Whether to report it is a
-  separate decision, moved to ticket #31 (telemetry).
+* A model error now goes into the image's `log.txt` in debug mode (ticket #33).

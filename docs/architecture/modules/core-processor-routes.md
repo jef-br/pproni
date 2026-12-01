@@ -48,7 +48,7 @@ frame's middle.
 
 ## fallback.rs (R3)
 
-Reached when no square can be planned around the subject, or with no verdict (a model error, #31).
+Reached when no square can be planned around the subject, or with no verdict (a model error).
 The route makes no claim about where the subject is: it fits the *whole* image, uncropped, into a square canvas sized to the original's
 largest dimension, centred, with the remainder filled white.
 

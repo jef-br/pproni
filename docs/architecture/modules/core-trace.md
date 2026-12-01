@@ -36,7 +36,8 @@ Into the output image's folder:
 * `<stem>  -  <NN>.jpg`, one per stage. `NN` is fixed per stage in `core::trace::stage`: a skipped
   stage leaves a gap, nothing is renumbered.
 * `<stem>  -  log.txt`: the stages written, in order, plus the numbers behind each decision (mask
-  coverage, which edges the gate flagged, the graze ratio, the route and why).
+  coverage, which edges the gate flagged, the graze ratio, the route and why). A failed model run
+  adds `model error: <text>`.
 
 A stage's picture is built by a closure that runs only while tracing, so an overlay costs nothing
 in a normal run.

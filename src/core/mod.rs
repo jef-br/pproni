@@ -165,16 +165,24 @@ fn peel(prep: &Prepared, frame: Rect) -> Prepared {
 /// Run the shot classifier, once: the model sees the optimiser's crop (trim 1's), the edge checks the
 /// true-colour image. The mask comes out with the verdict for the exporter's debug tags.
 ///
-/// `None` means no verdict: the model run on this image returned an error (a bug, #31), not a batch
-/// error: `shot_classifier::route` sends it down R3, which frames it without knowing where the
-/// subject is.
+/// `None` means no verdict: the model run on this image returned an error, not a batch error:
+/// `shot_classifier::route` sends it down R3, which frames it without knowing where the subject is.
+/// The error text goes into the image's `log.txt` (debug mode only).
 /// See docs/architecture/01-why-classification-is-optional.md.
 fn classify(prep: &Prepared) -> Option<(ShotClassification, Mask)> {
     use crate::core::shot_classifier::{CroppedModel, SegmentationModel};
 
     // The model is shown only the optimiser's crop; its mask is put back into the full working frame.
-    let found = CroppedModel::new(model().ok()?, prep.working.dimensions(), prep.crop).segment(&prep.model_input);
-    let instance = found.ok()?.into_iter().next()?;
+    let found = model()
+        .and_then(|m| CroppedModel::new(m, prep.working.dimensions(), prep.crop).segment(&prep.model_input));
+    let instances = match found {
+        Ok(instances) => instances,
+        Err(e) => {
+            trace::note(|| format!("model error: {e}"));
+            return None;
+        }
+    };
+    let instance = instances.into_iter().next()?;
     trace::note(|| format!("mask covers {:.1}% of the frame", trace::coverage_pct(&instance.mask)));
     Some(judge(prep, instance))
 }
