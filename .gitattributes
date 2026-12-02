@@ -1,2 +1,3 @@
 *.drawio text eol=lf
 *.drawio.svg text eol=lf linguist-generated=false
+tests/fixtures/*.txt text eol=lf
