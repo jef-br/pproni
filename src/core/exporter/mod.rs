@@ -40,6 +40,7 @@ pub fn export(
     shot: Option<ShotInputs<'_>>,
 )-> Result<(), String> {
     let sized = resize::to_envelope(img);
+    trace::record(|r| r.output_size = Some(sized.dimensions()));
 
     if tags_enabled() {
         write_tagged(&sized, dest, shot)?;

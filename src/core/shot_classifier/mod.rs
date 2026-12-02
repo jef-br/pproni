@@ -24,15 +24,6 @@ pub use geometry::Edge;
 pub use refine::{EdgeRefinement, RefineParams, RefinementInput};
 pub use segmentation::{CroppedModel, Instance, Mask, SegmentationModel};
 
-fn edge_name(e: Edge) -> &'static str {
-    match e {
-        Edge::Top => "Top",
-        Edge::Right => "Right",
-        Edge::Bottom => "Bottom",
-        Edge::Left => "Left",
-    }
-}
-
 /// Verdict for one instance: the edges it touches, and whether its mask is worth believing.
 #[derive(Debug, Clone, Default)]
 pub struct ShotClassification {
@@ -49,8 +40,6 @@ pub struct ShotClassification {
 /// Runs both passes for one instance: gate on all four edges, refine only the flagged ones.
 pub fn classify_instance(input: &RefinementInput, gate_margin_px: u32, params: RefineParams) -> ShotClassification {
     let proximity = gate::gate(&input.instance.mask, gate_margin_px);
-    trace::note(|| format!("gate flagged {:?} (band {gate_margin_px}px)", proximity.near));
-
     let mut touches_edges = Vec::new();
     let mut refinements = Vec::with_capacity(proximity.near.len());
     for edge in proximity.near {
@@ -63,21 +52,10 @@ pub fn classify_instance(input: &RefinementInput, gate_margin_px: u32, params: R
 
     let mask_too_small =
         shotcode::mask_too_small(input.working_image, input.original_image, &input.instance.mask);
-    trace::note(|| format!(
-        "EIX={} (Top,Right,Bottom,Left), mask_too_small = {mask_too_small}",
-        shotcode::eix_bits(&touches_edges)
-    ));
-    let coverage_parts: Vec<String> = refinements
-        .iter()
-        .filter_map(|r| r.coverage.map(|c| format!("{}:{c:.4}", edge_name(r.edge))))
-        .collect();
-    if !coverage_parts.is_empty() {
-        trace::note(|| format!(
-            "Coverage = {}  (below {:.2} counts as a graze)",
-            coverage_parts.join(", "),
-            params.graze_ratio_max
-        ));
-    }
+    trace::record(|r| {
+        r.eix = Some(shotcode::eix_bits(&touches_edges));
+        r.mask_too_small = Some(mask_too_small);
+    });
 
     ShotClassification { touches_edges, mask_too_small, refinements }
 }

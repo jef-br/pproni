@@ -19,6 +19,20 @@ use std::path::Path;
 /// Full per-file pipeline.
 pub fn process_file(input: &Path, output: &Path, backup: &Path, options: &Options) -> Result<(), String> {
     let _trace = trace::begin(output);
+    trace::record(|r| {
+        r.filename = input.file_name().map(|n| n.to_string_lossy().into_owned());
+        r.headcut_on = options.enable_headcuts;
+    });
+    let done = run_file(input, output, backup, options);
+    // An image the batch leaves in INPUT (too small, nothing but backdrop): its unreached stage
+    // pictures say so.
+    if done.is_err() {
+        trace::record(|r| r.left_in_input = true);
+    }
+    done
+}
+
+fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options) -> Result<(), String> {
     let mut prep = preprocessor::prepare(input, options)?;
     // KO: too small to process, so it fails and the batch leaves it in INPUT.
     // See docs/specs/05-routing.md.
@@ -45,7 +59,7 @@ pub fn process_file(input: &Path, output: &Path, backup: &Path, options: &Option
                     // White bars are padding: leave them out of the cut picture, and cut only if enough
                     // is left below the philtrum; if not, the bars rule below centres the whole picture.
                     // See docs/work-state/2026-10-30-headcut-on-bars-image.md.
-                    let (bars, why) = framing::decide(
+                    let (bars, _) = framing::decide(
                         prep.working.dimensions(),
                         prep.trims.first,
                         prep.trims.second,
@@ -58,17 +72,8 @@ pub fn process_file(input: &Path, output: &Path, backup: &Path, options: &Option
                         let (bars_frame, deep_enough) = headcut_in_bars(content, cut_y, mask_w);
                         frame = bars_frame;
                         cut = deep_enough;
-                        trace::note(|| {
-                            format!(
-                                "headcut on bars: content {content:?}, cut y={cut_y}, room below the cut {}px vs mask width {mask_w}px (at most {:.0}% short allowed): {}. {why}",
-                                frame.h,
-                                config::HEADCUT_BARS_MAX_SHORTFALL * 100.0,
-                                if cut { "headcut done, bars left out" } else { "headcut not done, picture centred on the bars" }
-                            )
-                        });
                     }
                     if cut {
-                        trace::note(|| format!("headcut: cut above working y={cut_y}"));
                         let instance = Instance {
                             mask: mask.cropped(frame),
                             bbox: Rect { x: 0, y: 0, w: frame.w, h: frame.h },
@@ -86,15 +91,14 @@ pub fn process_file(input: &Path, output: &Path, backup: &Path, options: &Option
     // Framing: is what trim 1 cut off padding (bars, centred by R1) or a frame (peeled here, the edge
     // check re-run, no second model run)? See docs/architecture/02-modules-core.md.
     let decision = classified.as_ref().map(|(class, mask)| {
-        let (decision, why) = framing::decide(
+        framing::decide(
             prep.working.dimensions(),
             prep.trims.first,
             prep.trims.second,
             class.touches_edges.len(),
             mask_bounds(mask),
-        );
-        trace::note(|| format!("framing: {why}"));
-        decision
+        )
+        .0
     });
     match decision {
         Some(framing::Decision::Centre(content)) => prep.framing = Framing::CentreContent(content),
@@ -102,7 +106,6 @@ pub fn process_file(input: &Path, output: &Path, backup: &Path, options: &Option
             if let Some((_, mask)) = &classified {
                 // Trim 1 can stop inside a frame the product runs into; go on while it is still frame.
                 let frame = framing::deepen_peel(&prep.working, mask, first, framing::border_colour(&prep.working));
-                trace::note(|| format!("frame peel: trim 1's box {first:?} deepened to {frame:?}"));
                 let instance = Instance {
                     mask: mask.cropped(frame),
                     bbox: Rect { x: 0, y: 0, w: frame.w, h: frame.h },
@@ -110,9 +113,6 @@ pub fn process_file(input: &Path, output: &Path, backup: &Path, options: &Option
                     confidence: 1.0,
                 };
                 prep = peel(&prep, frame);
-                trace::note(|| {
-                    format!("frame peeled: the picture is now {}x{} (working {}x{})", prep.original.width(), prep.original.height(), prep.working.width(), prep.working.height())
-                });
                 classified = Some(judge(&prep, instance));
             }
         }
@@ -174,7 +174,7 @@ fn peel(prep: &Prepared, frame: Rect) -> Prepared {
 ///
 /// `None` means no verdict: the model run on this image returned an error, not a batch error:
 /// `shot_classifier::route` sends it down R3, which frames it without knowing where the subject is.
-/// The error text goes into the image's `log.txt` (debug mode only).
+/// The error text goes into the image's `log.txt` (debug mode only), under block 12.
 /// See docs/architecture/01-why-classification-is-optional.md.
 fn classify(prep: &Prepared) -> Option<(ShotClassification, Mask)> {
     use crate::core::shot_classifier::{CroppedModel, SegmentationModel};
@@ -185,12 +185,11 @@ fn classify(prep: &Prepared) -> Option<(ShotClassification, Mask)> {
     let instances = match found {
         Ok(instances) => instances,
         Err(e) => {
-            trace::note(|| format!("model error: {e}"));
+            trace::record(|r| r.model_error = Some(e));
             return None;
         }
     };
     let instance = instances.into_iter().next()?;
-    trace::note(|| format!("mask covers {:.1}% of the frame", trace::coverage_pct(&instance.mask)));
     Some(judge(prep, instance))
 }
 
@@ -211,6 +210,11 @@ fn judge(prep: &Prepared, instance: Instance) -> (ShotClassification, Mask) {
         graze_ratio_max: config::GRAZE_RATIO_MAX,
     };
     let class = classify_instance(&input, config::GATE_MARGIN_PX, params);
+    // The final mask's numbers: a peel or headcut judges again, and its numbers replace the first's.
+    trace::record(|r| {
+        r.mask_coverage = Some(trace::coverage_pct(&instance.mask));
+        r.mask_aspect = mask_bounds(&instance.mask).map(|b| b.w as f64 / b.h as f64);
+    });
     (class, instance.mask)
 }
 
@@ -367,7 +371,8 @@ fn model() -> Result<&'static shot_classifier::BiRefNetModel, String> {
 }
 
 /// Stage 90: "what we know" about the image, from which the route is picked. An absent value (no
-/// bbox, no plan, no overhang) is neither drawn nor logged; the header names the route that runs.
+/// bbox, no plan, no overhang) is not drawn and shows as `_` in the log; the header names the route
+/// that runs.
 /// See docs/architecture/modules/core-trace.md.
 fn trace_stage_90(
     prep: &Prepared,
@@ -375,8 +380,6 @@ fn trace_stage_90(
     decision: &shot_classifier::route::Decision,
     colors: Option<&exporter::colors::ShotColors>,
 ) {
-    use shot_classifier::shotcode::{eix_bits, NO_VERDICT_EIX};
-
     if !trace::active() {
         return;
     }
@@ -387,75 +390,24 @@ fn trace_stage_90(
         .map(|s| s.class.refinements.iter().map(|r| r.edge).collect())
         .unwrap_or_default();
     let touching: Vec<_> = shot.map(|s| s.class.touches_edges.clone()).unwrap_or_default();
-    let route_label = decision.route.label();
-
     let plan_tuple = plan.as_ref().map(|p| (p.x, p.y, p.side));
-    let header = format!(
-        "{route_label} - bbox (cyan), final canvas (yellow), grey (invented area); red (edge touches) orange (edge gated but cleared)"
-    );
-    trace::image(trace::stage::R1_PLAN, &header, || {
+    trace::image(trace::stage::R1_PLAN, || {
         trace::plan_view(&prep.original, subject, plan_tuple, &gated, &touching)
     });
 
-    // Line 2: bbox and R1's planned canvas, each shown only if we have it.
-    let mut l2 = String::new();
-    if let Some(b) = subject {
-        l2.push_str(&format!("bbox [x:{}, y:{}, w:{}, h:{}]", b.x, b.y, b.w, b.h));
-    }
-    if let Some(p) = &plan {
-        if !l2.is_empty() {
-            l2.push_str(" → ");
+    // The slots of block 90 and the header's colours. EIX and the mask numbers were recorded by the
+    // edge check itself. BGC/FGC come from the one sample taken in `process_file`.
+    let (bgc, fgc) = (colors.and_then(|c| c.bgc.clone()), colors.and_then(|c| c.fgc.clone()));
+    trace::record(|r| {
+        r.route = Some(decision.route.label().to_owned());
+        r.bbox = subject;
+        r.canvas = plan_tuple;
+        r.bgc = bgc;
+        r.fgc = fgc;
+        if let Some(why) = &decision.note {
+            r.note.push(why.clone());
         }
-        l2.push_str(&format!(
-            "canvas: [x:{}, y:{}, w:{}, h:{}]",
-            p.x, p.y, p.side, p.side
-        ));
-    }
-    if !l2.is_empty() {
-        trace::note(move || l2);
-    }
-
-    // Line 3: shot code. EIX is always known; BGC/FGC come from the one sample taken in
-    // `process_file` and shared with the exporter's filename tag.
-    let eix = shot
-        .map(|s| eix_bits(&s.class.touches_edges))
-        .unwrap_or_else(|| NO_VERDICT_EIX.to_owned());
-    let mut l3 = format!("EIX={eix}");
-    if let Some(c) = colors.and_then(|c| c.bgc.as_ref()) {
-        l3.push_str(&format!("  BGC={c}"));
-    }
-    if let Some(c) = colors.and_then(|c| c.fgc.as_ref()) {
-        l3.push_str(&format!("  FGC={c}"));
-    }
-    trace::note(move || l3);
-
-    // Line 4: overhang (only when there is a plan), mask flag and touched edges (only with a verdict).
-    let mut l4 = String::new();
-    if let Some(p) = &plan {
-        let o = p.overhang(prep.original.width(), prep.original.height());
-        l4.push_str(&format!(
-            "overhang [T:{}, B:{}, L:{}, R:{}]",
-            o.top, o.bottom, o.left, o.right
-        ));
-    }
-    if let Some(s) = shot {
-        if !l4.is_empty() {
-            l4.push_str("  ");
-        }
-        l4.push_str(&format!(
-            "mask_too_small = {}, touches {:?}",
-            s.class.mask_too_small, s.class.touches_edges
-        ));
-    }
-    if !l4.is_empty() {
-        trace::note(move || l4);
-    }
-
-    // Line 5: why the route is not the plain reading of the verdict, when it is not.
-    if let Some(why) = &decision.note {
-        let why = why.clone();
-        trace::note(move || why);
-    }
+    });
 }
 
 /// Check the classifier can actually run, before any image is touched. Callers run this once at

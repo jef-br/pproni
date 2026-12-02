@@ -104,18 +104,21 @@ pub fn load(path: &Path) -> Result<Decoded, String> {
 /// `Err` when the optimiser finds nothing but backdrop: the image is not processed.
 pub fn preprocess(decoded: Decoded, options: &Options) -> Result<Prepared, String> {
     let mut original = flatten_onto_white(&decoded.image);
-    trace::image(trace::stage::ORIGINAL, "Preprocess ingress: Decode, EXIF rotation, flatten alpha to white", || original.clone());
+    trace::image(trace::stage::ORIGINAL, || original.clone());
+    trace::record(|r| r.full_res = Some(original.dimensions()));
 
     // Into sRGB before any pixel math. See docs/architecture/modules/core-preprocessor.md.
     if let Some(icc) = decoded.icc_profile.as_deref() {
         if is_srgb_profile(icc) {
-            trace::note(|| "ICC profile is already sRGB: colours left as-is".into());
+            trace::record(|r| r.profile = Some("sRGB".to_owned()));
         } else {
-            original = convert_to_srgb(original, icc);
-            trace::note(|| "ICC profile detected and converted to sRGB".into());
+            let (converted, done) = convert_to_srgb(original, icc);
+            original = converted;
+            let name = profile_name(icc).unwrap_or_else(|| "?".to_owned());
+            trace::record(|r| r.profile = Some(if done { format!("{name} → sRGB") } else { format!("{name}, not converted") }));
         }
     } else {
-        trace::note(|| "No ICC profile in the file: colours left as-is".into());
+        trace::record(|r| r.profile = Some("none, taken as sRGB".to_owned()));
     }
 
     // Bars round a textured scene are found on full resolution, before the mask exists; `original` stays
@@ -132,34 +135,26 @@ pub fn preprocess(decoded: Decoded, options: &Options) -> Result<Prepared, Strin
                 (p, t, None)
             }
         };
-        trace::note(|| format!("letterbox edges [T, R, B, L] = {:?}", report.kinds));
-        trace::note(|| {
-            let area = region.map_or(original.width() as u64 * original.height() as u64, |r| r.w as u64 * r.h as u64);
-            let share = proxy.map_or(0.0, |p| 100.0 * (p.w as u64 * p.h as u64) as f64 / area.max(1) as f64);
-            format!(
-                "letterbox bars {:?}, keep {:?}; product proxy {:?} covers {share:.1}% of the {} measured, texture outside it {texture:.2} (textured above {})",
-                report.bars,
-                report.keep,
-                proxy,
-                if report.texture.is_some() { "interior" } else { "frame, not used: no bars" },
-                crate::core::config::T_TEXTURE_HIGHPASS,
-            )
+        let area = region.map_or(original.width() as u64 * original.height() as u64, |r| r.w as u64 * r.h as u64);
+        trace::record(|r| {
+            r.kinds = Some(report.kinds);
+            r.bars = report.bars;
+            r.keep = report.keep;
+            r.proxy = proxy;
+            r.proxy_share = proxy.map(|p| 100.0 * (p.w as u64 * p.h as u64) as f64 / area.max(1) as f64);
+            r.texture = Some(texture);
         });
-        trace::image(
-            trace::stage::LETTERBOX,
-            "Letterbox check: edge bars green = backdrop, orange = flat other, magenta = varied; dimmed = trimmed bars; cyan = product proxy",
-            || trace::letterbox_view(&original, report.kinds, report.bars, proxy),
-        );
+        trace::image(trace::stage::LETTERBOX, || trace::letterbox_view(&original, report.kinds, report.bars, proxy));
     }
 
     let working = downscale_to_working(&original);
+    trace::record(|r| r.working_res = Some(working.dimensions()));
 
     // Only the model sees the balanced crop. `working` and `original` stay true colour: the exporter
     // composes from `original` and samples BGC/FGC from `working`.
     let both = optimizer::optimize_both(&working)?;
     let (model_input, crop) = (both.model_input, both.crop);
     let trims = Trims { first: both.first, second: both.second };
-    trace::note(|| format!("Optimiser {crop:?}\nworking copy: {}x{}", working.width(), working.height()));
 
     let _ = options; // Preserved for callers; headcutting is driven post-classify in `core::process_file`.
     Ok(Prepared { original, working, model_input, crop, trims, framing: Framing::Free, letterbox })
@@ -226,16 +221,16 @@ fn is_srgb_profile(icc: &[u8]) -> bool {
 
 // Colour-manage `rgb` from its embedded ICC profile into sRGB via tintbox. Any failure leaves `rgb`
 // untouched, as with no profile. See docs/architecture/modules/core-preprocessor.md.
-fn convert_to_srgb(rgb: RgbImage, icc: &[u8]) -> RgbImage {
+fn convert_to_srgb(rgb: RgbImage, icc: &[u8]) -> (RgbImage, bool) {
     let (w, h) = (rgb.width(), rgb.height());
     let Ok(source) = Profile::open(icc) else {
-        return rgb;
+        return (rgb, false);
     };
     if source.header().color_space != ColorSpace::Rgb {
-        return rgb;
+        return (rgb, false);
     }
     let Ok(target) = Profile::from_writable(&build_srgb_profile()) else {
-        return rgb;
+        return (rgb, false);
     };
     let Ok(xform) = Transform::new_simple_with_formats(
         &source,
@@ -245,14 +240,36 @@ fn convert_to_srgb(rgb: RgbImage, icc: &[u8]) -> RgbImage {
         TYPE_RGB_8,
         TYPE_RGB_8,
     ) else {
-        return rgb;
+        return (rgb, false);
     };
 
     let n_pixels = w as usize * h as usize;
     let src = rgb.into_raw();
     let mut out = vec![0u8; src.len()];
     xform.do_transform(&src, &mut out, n_pixels);
-    RgbImage::from_raw(w, h, out).expect("transform preserves buffer size")
+    (RgbImage::from_raw(w, h, out).expect("transform preserves buffer size"), true)
+}
+
+// The name a profile gives itself (its `desc` tag: the v2 text type or the v4 multi-language type),
+// for the debug log only. `None` when it has none or cannot be read.
+fn profile_name(icc: &[u8]) -> Option<String> {
+    let profile = Profile::open(icc).ok()?;
+    let desc = profile.read_tag_raw(Signature::from_bytes(*b"desc")).ok()?;
+    let be32 = |at: usize| desc.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let text = match desc.get(0..4)? {
+        // v2: 4 type, 4 reserved, 4 length (with the closing NUL), then ASCII.
+        b"desc" => String::from_utf8_lossy(desc.get(12..12 + be32(8)?)?).into_owned(),
+        // v4: 4 type, 4 reserved, 4 record count, 4 record size, then records of
+        // 2 language, 2 country, 4 byte length, 4 offset (from the tag start); the text is UTF-16BE.
+        b"mluc" => {
+            let (len, off) = (be32(20)?, be32(24)?);
+            let units: Vec<u16> = desc.get(off..off + len)?.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+            String::from_utf16_lossy(&units)
+        }
+        _ => return None,
+    };
+    let text = text.trim_matches([' ', ' ']).to_owned();
+    (!text.is_empty()).then_some(text)
 }
 
 #[cfg(test)]
@@ -297,6 +314,15 @@ mod tests {
         assert!(!is_srgb_profile(&renamed));
 
         assert!(!is_srgb_profile(b"not a profile"));
+    }
+
+    /// The log names a profile by its own description; one that has none gives no name.
+    #[test]
+    fn a_profile_names_itself_for_the_log() {
+        let srgb = crate::core::exporter::icc::srgb_profile();
+        let name = profile_name(&srgb).expect("the built-in profile has a description");
+        assert!(name.to_ascii_lowercase().contains("srgb"), "{name}");
+        assert_eq!(profile_name(b"not a profile"), None);
     }
 
     /// A frame with nothing but backdrop is refused, so the batch leaves the file where it is.

@@ -1,0 +1,53 @@
+Filename:              11.jpg
+Full-res:              1385 x 2000
+Working res:           709 x 1024
+Output size:           1457 x 1457
+Color profile:         sRGB
+BGC: #fefefe           FGC: #d71d22
+
+01 [Preprocessing]     Homogenize input (exif, flatten, alpha to white)
+02 [Letterbox]         Check the edges for padding bars
+    Edges[T,R,B,L]     [BG, BG, BG, BG]
+    bars               None, keep None;
+    → No bars measured
+    → 67.9% of OG covered by the product proxy
+    → No second layer inside trim 1's box
+    Bbox   x:   16  y:  318
+           w: 1369  h: 1374
+    Crop   x:    0  y:  160
+           w:  709  h:  709
+    Levels: 23 - 1.099 - 255
+    Texture outside proxy: 0.00 (flat =< 12.5)
+
+03 [BGTRIM] Analysis            Flat BG, no bars, single layer
+11 [ONNX]   Input: Trimmed OG   (512x512)
+12 [ONNX]   Output Raw logits   (512x512)
+15 [ONNX]   Resampled mask      (709x709)
+    EIX                    0000
+    Segmask coverage       42.3%
+    Segmask aspect ratio   0.60
+    Mask_too_small         0
+
+    Headcut                off
+
+90 [R1 - CenterAndStretch]
+    bbox        x:   21  y:  320 w: 1343  h: 1344
+    → canvas    x:  -36  y:  263 w: 1457  h: 1457
+    note        none
+
+Explainer:
+- 02 Letterbox check      cyan = product proxy
+                          green = BG (flat, same colour as the border BG)
+                          orange = flat other (flat, but another colour)
+                          magenta = varied (real content reaches this edge)
+                          dimmed = trimmed bars
+
+- 03 Trim working copy    cyan = trim 1 (full-res ML approx of product bbox)
+                          yellow = trim 2 (only when it moved, indicates a frame)
+                          green = trim 1's crop
+
+- 90 Route decision       cyan = bbox
+                          yellow = final canvas
+                          grey = invented area
+                          red = edge touches
+                          orange = edge gated but cleared

@@ -27,22 +27,30 @@ pub enum Decision {
     Peel(Rect),
 }
 
-/// Decide, and say why in one line for the log.
+/// What trim 1 cut off each side of the working picture, `[top, right, bottom, left]`.
+pub fn insets(frame: (u32, u32), first: Rect) -> [u32; 4] {
+    let (w, h) = frame;
+    [first.y, w.saturating_sub(first.x + first.w), h.saturating_sub(first.y + first.h), first.x]
+}
+
+/// A box as `x:.. y:.. w:.. h:..`, for the log.
+fn show(r: Rect) -> String {
+    format!("x:{} y:{} w:{} h:{}", r.x, r.y, r.w, r.h)
+}
+
+/// Decide, and say why in one line for the log. The line leaves out what the log already shows:
+/// trim 1's box and what it cut off each side.
 ///
 /// `frame` is the working picture's size, `first`/`second` the two trims' tight boxes, `touched` how
 /// many image edges the subject touches (the number of ones in EIX) and `mask` the box around the mask.
 pub fn decide(frame: (u32, u32), first: Rect, second: Option<Rect>, touched: usize, mask: Option<Rect>) -> (Decision, String) {
     let touching = touched > 0;
     let (w, h) = frame;
-    let l = first.x;
-    let t = first.y;
-    let r = w.saturating_sub(first.x + first.w);
-    let b = h.saturating_sub(first.y + first.h);
+    let [t, r, b, l] = insets(frame, first);
     let tol = config::TRIM_RECHECK_TOLERANCE_PX;
-    let insets = format!("trim 1 {first:?} cut l={l} t={t} r={r} b={b}");
 
     if l.max(t).max(r).max(b) <= tol {
-        return (Decision::Keep, format!("{insets}: nothing was cut off"));
+        return (Decision::Keep, "No frame: nothing was cut off".to_owned());
     }
 
     // One axis only: both its sides cut, the other axis nearly whole.
@@ -54,35 +62,35 @@ pub fn decide(frame: (u32, u32), first: Rect, second: Option<Rect>, touched: usi
     if (bars_x || bars_y) && touching {
         let (p, q) = if bars_x { (l, r) } else { (t, b) };
         if !even(p, q) {
-            return (Decision::Keep, format!("{insets}: the two cut sides are {p} and {q} px, unequal, so this is backdrop round an off-centre subject, not padding"));
+            return (Decision::Keep, format!("No bars: the two cut sides are {p} and {q} px, unequal, so this is backdrop round an off-centre subject"));
         }
-        return (Decision::Centre(first), format!("{insets}: bars on one axis and the subject touches {touched} edge(s), so the content is centred"));
+        return (Decision::Centre(first), format!("Bars on one axis and the subject touches {touched} edge(s): the content is centred"));
     }
 
     if touching {
-        return (Decision::Keep, format!("{insets}: the subject touches an edge but this is not one-axis padding"));
+        return (Decision::Keep, "No frame: the subject touches an edge and this is not one-axis padding".to_owned());
     }
     if !(l > tol && t > tol && r > tol && b > tol) {
-        return (Decision::Keep, format!("{insets}: not cut on all four sides, so not a frame"));
+        return (Decision::Keep, "No frame: not cut on all four sides".to_owned());
     }
-    if let Some(s) = second {
-        return (Decision::Keep, format!("{insets}: trim 2 moved it to {s:?}, so there is more than one layer round the picture"));
+    if second.is_some() {
+        return (Decision::Keep, "No frame removed: trim 2 moved the box, so there is more than one layer round the picture".to_owned());
     }
     let (long, short) = (first.w.max(first.h), first.w.min(first.h));
     if (long - short) as f32 > config::FRAMING_SQUARE_TOLERANCE * long as f32 {
-        return (Decision::Keep, format!("{insets}: the box is {}x{}, not square", first.w, first.h));
+        return (Decision::Keep, format!("No frame: the box is {}x{}, not square", first.w, first.h));
     }
     let Some(m) = mask else {
-        return (Decision::Keep, format!("{insets}: no mask to check against"));
+        return (Decision::Keep, "No frame: no mask to check against".to_owned());
     };
     let tol_mask = config::TRIM_SEGMASK_TOLERANCE_PX;
     if rects_near(m, first, tol_mask) {
-        return (Decision::Keep, format!("{insets}: the box is the product itself (mask {m:?}), so what is cut is real backdrop"));
+        return (Decision::Keep, format!("No frame: the box is the product itself (mask {}), so what is cut is plain backdrop", show(m)));
     }
     if !rect_within(m, first, tol_mask) {
-        return (Decision::Keep, format!("{insets}: the mask {m:?} reaches outside the box, so the box cut into the product"));
+        return (Decision::Keep, format!("No frame: the mask {} reaches outside trim 1's box", show(m)));
     }
-    (Decision::Peel(first), format!("{insets}: a square box round a smaller subject (mask {m:?}) inside a ring on all four sides, so the frame is peeled"))
+    (Decision::Peel(first), format!("Frame: a square box round a smaller subject (mask {}) inside a ring on all four sides", show(m)))
 }
 
 /// The colour of the frame: the mean of the fullest 5-bit colour bin over the picture's outer four

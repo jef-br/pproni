@@ -136,13 +136,12 @@ pub fn optimize_both(img: &RgbImage) -> Result<Optimised, String> {
     let crop = square_crop(first, balanced.width(), balanced.height());
     let model_input = image::imageops::crop_imm(balanced, crop.x, crop.y, crop.w, crop.h).to_image();
 
-    super::super::trace::note(|| match second {
-        Some(s) => format!("trim 1 {first:?}, crop {crop:?}; trim 2 moved it to {s:?}"),
-        None => format!("trim 1 {first:?}, crop {crop:?}; trim 2 agrees (within {TRIM_RECHECK_TOLERANCE_PX} px)"),
+    super::super::trace::record(|r| {
+        r.crop = Some(crop);
+        r.second_layer = Some(second.is_some());
     });
     super::super::trace::image(
         super::super::trace::stage::TRIM,
-        "Trims on the colour-balanced working copy: cyan = trim 1, yellow = trim 2 (only when it moved), green = trim 1's crop",
         || {
             let mut view = balanced.clone();
             let thick = (balanced.width().max(balanced.height()) / 400).max(2);
@@ -544,7 +543,7 @@ fn span(start: u32, len: u32, side: u32, axis: u32) -> (u32, u32) {
 fn colour_balance(img: &RgbImage) -> Option<RgbImage> {
     let (lo, hi) = shared_range(img)?;
     let g = gamma(lo, hi);
-    super::super::trace::note(|| format!("levels: lo={lo} hi={hi} gamma={g:.3}"));
+    super::super::trace::record(|r| r.levels = Some((lo, g, hi)));
     let table = build_table(lo, hi, g);
     if table.iter().enumerate().all(|(x, &y)| y as usize == x) {
         return None;

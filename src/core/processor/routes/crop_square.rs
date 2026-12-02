@@ -28,7 +28,7 @@ fn log(plan: &R2Plan) {
         ),
     };
     let (msr, cog) = (plan.msr, plan.cog);
-    trace::note(move || format!("R2: MSR {msr:?} CoG {cog:?} → square [x:{}, y:{}, side:{}]: {how}", p.x, p.y, p.side));
+    trace::record(move |r| r.note.push(format!("R2: MSR {msr:?} CoG {cog:?} → square [x:{}, y:{}, side:{}]: {how}", p.x, p.y, p.side)));
 }
 
 /// Cut `plan`'s square from `src`, stretching the background bands into any overhang.

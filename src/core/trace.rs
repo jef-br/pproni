@@ -2,10 +2,13 @@
 //! stage that caused it. Inert unless the `PPRONI_DEBUG_TAGS` marker sits next to the exe (one
 //! cached check per process). See docs/architecture/02-debug-tags.md.
 //!
-//! To add a stage: take the next free number in [`stage`] and call [`image`] where the picture
-//! exists, with a closure that builds it; it runs only while tracing. The files written:
-//! see docs/architecture/modules/core-trace.md.
+//! Every stage image and every row of `log.txt` is written for every image, whether or not the
+//! stage was reached: a stage never reached gets a grey placeholder picture and `_` in its slots.
+//! To add a stage: take the next free number in [`stage`], add its row to [`Record`] and
+//! [`render`], and call [`image`] where the picture exists, with a closure that builds it; it runs
+//! only while tracing. The files written: see docs/architecture/modules/core-trace.md.
 
+use super::config;
 use super::preprocessor::optimizer::EdgeKind;
 use super::shot_classifier::geometry::Rect;
 use super::shot_classifier::{Edge, Mask};
@@ -21,19 +24,17 @@ pub mod stage {
     pub const TRIM: u8 = 3;
     pub const PRIMARY: u8 = 10;
     pub const R1_PLAN: u8 = 90;
-
 }
 
-/// Labels for the stages of one BiRefNet run, as offsets from [`stage::PRIMARY`]. Indices 3, 4
-/// and 6 are no longer traced; the empty strings keep the array indexable by the raw offsets.
-pub const MODEL_STEPS: [&str; 7] = [
-    "",
-    "Input: Color-balanced and trimmed OG",
-    "Output: Raw logits",
-    "",
-    "",
-    "Mask resampled to:",
-    "",
+/// The stages every image gets a picture for. The model's three are offsets from [`stage::PRIMARY`].
+const ALL_STAGES: [u8; 7] = [
+    stage::ORIGINAL,
+    stage::LETTERBOX,
+    stage::TRIM,
+    stage::PRIMARY + 1,
+    stage::PRIMARY + 2,
+    stage::PRIMARY + 5,
+    stage::R1_PLAN,
 ];
 
 /// The share of the frame a mask covers, as a percentage.
@@ -42,19 +43,74 @@ pub fn coverage_pct(mask: &Mask) -> f64 {
     100.0 * fg as f64 / (mask.data.len().max(1)) as f64
 }
 
+/// Everything `log.txt` says about one image, one field per slot. A field nobody set prints as `_`.
+/// Edge arrays are in `[T, R, B, L]` order. Written through [`record`]; shown by [`render`].
+#[derive(Default, Clone)]
+pub struct Record {
+    pub filename: Option<String>,
+    /// Full resolution as loaded, working copy size, and the exported size.
+    pub full_res: Option<(u32, u32)>,
+    pub working_res: Option<(u32, u32)>,
+    pub output_size: Option<(u32, u32)>,
+    /// What happened to the colour profile: `sRGB`, `<name> → sRGB`, or `none, taken as sRGB`.
+    pub profile: Option<String>,
+    pub bgc: Option<String>,
+    pub fgc: Option<String>,
+
+    // 02 letterbox check (proxy in full-res pixels)
+    pub kinds: Option<[EdgeKind; 4]>,
+    pub bars: Option<Rect>,
+    pub keep: Option<Rect>,
+    pub proxy: Option<Rect>,
+    /// The proxy's share of the measured area, in percent.
+    pub proxy_share: Option<f64>,
+    pub texture: Option<f32>,
+    /// Did trim 2 move trim 1's box?
+    pub second_layer: Option<bool>,
+    // trims (working pixels)
+    pub crop: Option<Rect>,
+    /// `(lo, gamma, hi)`; `None` when there was no range to spread.
+    pub levels: Option<(u8, f64, u8)>,
+
+    // 15 the mask and the edge check
+    pub mask_coverage: Option<f64>,
+    /// The mask box's width divided by its height.
+    pub mask_aspect: Option<f64>,
+    pub eix: Option<String>,
+    pub mask_too_small: Option<bool>,
+    pub headcut_on: bool,
+    /// The model run's error text, only when it really failed.
+    pub model_error: Option<String>,
+    /// The run ended in an `Err`: the batch leaves this image in INPUT.
+    pub left_in_input: bool,
+
+    // 90 the route
+    pub route: Option<String>,
+    pub bbox: Option<Rect>,
+    pub canvas: Option<(i64, i64, u32)>,
+    pub note: Vec<String>,
+
+    // bookkeeping, filled by `image`
+    sizes: Vec<(u8, (u32, u32))>,
+    save_failed: Vec<u8>,
+}
+
 /// Held for the length of one image's run. Dropping it writes that image's `log.txt`.
 pub struct Session {
     owns: bool,
 }
 
 mod live {
+    use super::Record;
     use std::cell::RefCell;
     use std::path::PathBuf;
 
     pub struct State {
         pub dir: PathBuf,
         pub stem: String,
-        pub log: Vec<String>,
+        /// The output file's extension, for the KO export placeholder.
+        pub ext: String,
+        pub rec: Record,
     }
 
     // One image runs start to finish on one thread (rayon fans out across images, not inside one),
@@ -89,7 +145,8 @@ pub fn begin(output: &Path) -> Session {
     let dir = output.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
     let _ = std::fs::create_dir_all(&dir);
     let stem = output.file_stem().and_then(|s| s.to_str()).unwrap_or("image").to_owned();
-    live::CURRENT.with(|c| *c.borrow_mut() = Some(live::State { dir, stem, log: Vec::new() }));
+    let ext = output.extension().and_then(|s| s.to_str()).unwrap_or("jpg").to_owned();
+    live::CURRENT.with(|c| *c.borrow_mut() = Some(live::State { dir, stem, ext, rec: Record::default() }));
     Session { owns: true }
 }
 
@@ -97,60 +154,284 @@ impl Drop for Session {
     fn drop(&mut self) {
         if self.owns {
             if let Some(state) = live::CURRENT.with(|c| c.borrow_mut().take()) {
+                // A stage never reached still gets its picture: grey, and no size in the log.
+                for index in ALL_STAGES {
+                    let path = state.dir.join(format!("{}  -  {index:02}.jpg", state.stem));
+                    if !state.rec.sizes.iter().any(|(i, _)| *i == index) && !state.rec.save_failed.contains(&index) {
+                        let grey = placeholder(state.rec.left_in_input);
+                        let _ = super::exporter::save::save_jpeg_srgb(&grey, &path, 90);
+                    }
+                }
+                // Every image leaves the same files. No verdict means no segmask: put a grey one
+                // there. An image left in INPUT has no export either: put a KO picture where it
+                // would be, named as a no-verdict export.
+                let segmask = state.dir.join(format!("{}_segmask.jpg", state.stem));
+                if !segmask.exists() {
+                    let _ = super::exporter::save::save_jpeg_srgb(&placeholder(state.rec.left_in_input), &segmask, 90);
+                }
+                if state.rec.left_in_input {
+                    let export = state.dir.join(format!(
+                        "{}--EIX={}.{}",
+                        state.stem,
+                        super::shot_classifier::shotcode::NO_VERDICT_EIX,
+                        state.ext
+                    ));
+                    let _ = placeholder(true).save(&export);
+                }
                 let path = state.dir.join(format!("{}  -  log.txt", state.stem));
-                let _ = std::fs::write(path, state.log.join("\n") + "\n");
+                let _ = std::fs::write(path, render(&state.rec));
             }
         }
     }
 }
 
 /// Is a trace running on this thread? For callers that would otherwise build something expensive
-/// just to hand it to [`image`] or [`note`] — normally the closures make this unnecessary.
+/// just to hand it to [`image`] or [`record`] — normally the closures make this unnecessary.
 #[allow(dead_code)]
 pub fn active() -> bool {
     live::CURRENT.with(|c| c.borrow().is_some())
 }
 
 /// Save one stage as `<stem>  -  <index>.jpg`. `make` runs only while tracing.
-pub fn image(index: u8, label: &str, make: impl FnOnce() -> RgbImage) {
+pub fn image(index: u8, make: impl FnOnce() -> RgbImage) {
     live::CURRENT.with(|c| {
         // Take the state out while `make` runs: it may itself call back into this module.
         let Some(mut state) = c.borrow_mut().take() else { return };
         let img = make();
         let path = state.dir.join(format!("{}  -  {index:02}.jpg", state.stem));
         let saved = super::exporter::save::save_jpeg_srgb(&img, &path, 90);
-        state.log.push(format!(
-            "{index:02}  {}{label}  ({}x{}){}",
-            group(index),
-            img.width(),
-            img.height(),
-            if saved.is_err() { "  [SAVE FAILED]" } else { "" }
-        ));
+        state.rec.sizes.retain(|(i, _)| *i != index);
+        state.rec.save_failed.retain(|i| *i != index);
+        if saved.is_err() {
+            state.rec.save_failed.push(index);
+        } else {
+            state.rec.sizes.push((index, (img.width(), img.height())));
+        }
         *c.borrow_mut() = Some(state);
     });
 }
 
-/// Add a line to this image's `log.txt`. `make` runs only while tracing.
-pub fn note(make: impl FnOnce() -> String) {
+/// Set fields of this image's [`Record`]. `set` runs only while tracing, so it may compute freely;
+/// it must not call back into this module.
+pub fn record(set: impl FnOnce(&mut Record)) {
     live::CURRENT.with(|c| {
-        let text = {
-            if c.borrow().is_none() {
-                return;
-            }
-            make()
-        };
         if let Some(state) = c.borrow_mut().as_mut() {
-            state.log.push(format!("      {text}"));
+            set(&mut state.rec);
         }
     });
 }
 
-/// Which block a stage number belongs to, as a log prefix.
-fn group(index: u8) -> String {
-    match index {
-        10..=19 => "[primary model] ".into(),
-        _ => String::new(),
+/// The picture for a stage that was never reached: flat grey, with "IMG = KO" in black across the
+/// middle when the image is one the batch leaves in INPUT.
+fn placeholder(ko: bool) -> RgbImage {
+    const SIDE: u32 = 256;
+    const SCALE: u32 = 5;
+    let mut img = RgbImage::from_pixel(SIDE, SIDE, Rgb([128, 128, 128]));
+    if !ko {
+        return img;
     }
+    // 5x7 letters, one string per row; a space is a blank cell.
+    let glyph = |c: char| -> [&'static str; 7] {
+        match c {
+            'I' => ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"],
+            'M' => ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+            'G' => [".###.", "#...#", "#....", "#.###", "#...#", "#...#", ".###."],
+            '=' => [".....", ".....", "#####", ".....", "#####", ".....", "....."],
+            'K' => ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
+            'O' => [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+            _ => ["....."; 7],
+        }
+    };
+    let text = "IMG = KO";
+    let cell = 6 * SCALE;
+    let (width, height) = (text.chars().count() as u32 * cell - SCALE, 7 * SCALE);
+    let (x0, y0) = ((SIDE - width) / 2, (SIDE - height) / 2);
+    for (i, c) in text.chars().enumerate() {
+        for (row, bits) in glyph(c).iter().enumerate() {
+            for (col, bit) in bits.chars().enumerate() {
+                if bit != '#' {
+                    continue;
+                }
+                for dy in 0..SCALE {
+                    for dx in 0..SCALE {
+                        let x = x0 + i as u32 * cell + col as u32 * SCALE + dx;
+                        let y = y0 + row as u32 * SCALE + dy;
+                        img.put_pixel(x, y, Rgb([0, 0, 0]));
+                    }
+                }
+            }
+        }
+    }
+    img
+}
+
+// ---- the log text -----------------------------------------------------------------------------
+
+/// A number right-aligned in `w` columns, or `w` underscores when there is none.
+fn num(v: Option<i64>, w: usize) -> String {
+    v.map_or_else(|| "_".repeat(w), |v| format!("{v:>w$}"))
+}
+
+fn dims(d: Option<(u32, u32)>, sep: &str) -> String {
+    match d {
+        Some((w, h)) => format!("{w}{sep}{h}"),
+        None => format!("_{sep}_"),
+    }
+}
+
+/// `x: xxxx  y: yyyy`
+fn rect_top(r: Option<Rect>) -> String {
+    format!("x: {}  y: {}", num(r.map(|r| r.x as i64), 4), num(r.map(|r| r.y as i64), 4))
+}
+
+/// `w: wwww  h: hhhh`
+fn rect_bottom(r: Option<Rect>) -> String {
+    format!("w: {}  h: {}", num(r.map(|r| r.w as i64), 4), num(r.map(|r| r.h as i64), 4))
+}
+
+fn rect_inline(r: Option<Rect>) -> String {
+    r.map_or_else(|| "None".to_owned(), |r| format!("x:{} y:{} w:{} h:{}", r.x, r.y, r.w, r.h))
+}
+
+fn flag(v: Option<bool>) -> String {
+    v.map_or("_", |b| if b { "1" } else { "0" }).to_owned()
+}
+
+/// The legend the stage pictures share. Fixed text.
+const EXPLAINER: &str = "\
+Explainer:
+- 02 Letterbox check      cyan = product proxy
+                          green = BG (flat, same colour as the border BG)
+                          orange = flat other (flat, but another colour)
+                          magenta = varied (real content reaches this edge)
+                          dimmed = trimmed bars
+
+- 03 Trim working copy    cyan = trim 1 (full-res ML approx of product bbox)
+                          yellow = trim 2 (only when it moved, indicates a frame)
+                          green = trim 1's crop
+
+- 90 Route decision       cyan = bbox
+                          yellow = final canvas
+                          grey = invented area
+                          red = edge touches
+                          orange = edge gated but cleared
+";
+
+/// The whole `log.txt`: one fixed layout, so every image's log reads the same.
+/// Slot rules: `xxxx` numbers are 4 wide and padded on the left; see docs/architecture/modules/core-trace.md.
+pub fn render(r: &Record) -> String {
+    let mut o = String::new();
+    let head = |label: &str, v: String| format!("{label:<23}{v}\n");
+    let size_of = |index: u8| r.sizes.iter().find(|(i, _)| *i == index).map(|(_, d)| *d);
+    let failed = |index: u8| if r.save_failed.contains(&index) { "  [SAVE FAILED]" } else { "" };
+    let none = || "____".to_owned();
+
+    o += &head("Filename:", r.filename.clone().unwrap_or_else(none));
+    o += &head("Full-res:", dims(r.full_res, " x "));
+    o += &head("Working res:", dims(r.working_res, " x "));
+    o += &head("Output size:", dims(r.output_size, " x "));
+    o += &head("Color profile:", r.profile.clone().unwrap_or_else(none));
+    o += &format!(
+        "{:<23}FGC: #{}\n\n",
+        format!("BGC: #{}", r.bgc.as_deref().unwrap_or("______")),
+        r.fgc.as_deref().unwrap_or("______")
+    );
+
+    // 01, 02
+    o += &format!("{:<23}Homogenize input (exif, flatten, alpha to white){}\n", "01 [Preprocessing]", failed(stage::ORIGINAL));
+    o += &format!("{:<23}Check the edges for padding bars{}\n", "02 [Letterbox]", failed(stage::LETTERBOX));
+    let kinds = r.kinds.map_or_else(
+        || "[_, _, _, _]".to_owned(),
+        |k| {
+            let name = |k: &EdgeKind| if *k == EdgeKind::Backdrop { "BG".to_owned() } else { format!("{k:?}") };
+            format!("[{}]", k.iter().map(name).collect::<Vec<_>>().join(", "))
+        },
+    );
+    o += &head("    Edges[T,R,B,L]", kinds);
+    o += &head("    bars", format!("{}, keep {};", rect_inline(r.bars), rect_inline(r.keep)));
+    o += match (r.bars, r.keep) {
+        (None, _) => "    → No bars measured\n",
+        (Some(_), Some(_)) => "    → Bars found, interior textured: bars cut\n",
+        (Some(_), None) => "    → Bars found, interior not textured: not cut\n",
+    };
+    o += &format!(
+        "    → {}% of {} covered by the product proxy\n",
+        r.proxy_share.map_or_else(none, |s| format!("{s:.1}")),
+        if r.bars.is_some() { "the kept area" } else { "OG" }
+    );
+    o += match r.second_layer {
+        Some(true) => "    → Second layer inside trim 1's box, flagged for the frame check\n",
+        Some(false) => "    → No second layer inside trim 1's box\n",
+        None => "    → ____\n",
+    };
+    o += &format!("    Bbox   {}\n", rect_top(r.proxy));
+    o += &format!("           {}\n", rect_bottom(r.proxy));
+    o += &format!("    Crop   {}\n", rect_top(r.crop));
+    o += &format!("           {}\n", rect_bottom(r.crop));
+    o += &match r.levels {
+        Some((lo, g, hi)) => format!("    Levels: {lo} - {g:.3} - {hi}\n"),
+        None => "    Levels: none\n".to_owned(),
+    };
+    o += &format!(
+        "    Texture outside proxy: {} (flat =< {})\n\n",
+        r.texture.map_or_else(none, |t| format!("{t:.2}")),
+        config::T_TEXTURE_HIGHPASS
+    );
+
+    // 03
+    let conclusion = match (r.texture, r.second_layer) {
+        (Some(t), Some(second)) => format!(
+            "{} BG, {}, {}",
+            if t > config::T_TEXTURE_HIGHPASS { "Non-flat" } else { "Flat" },
+            if r.keep.is_some() { "bars cut" } else { "no bars" },
+            if second { "second layer" } else { "single layer" }
+        ),
+        _ => none(),
+    };
+    o += &format!("{:<32}{conclusion}{}\n", "03 [BGTRIM] Analysis", failed(stage::TRIM));
+
+    // 11, 12, 15
+    let model = |index: u8, label: &str| {
+        let d = size_of(index);
+        let size = d.map_or_else(|| "_x_".to_owned(), |(w, h)| format!("{w}x{h}"));
+        format!("{:<32}({size}){}\n", format!("{index} [ONNX]   {label}"), failed(index))
+    };
+    o += &model(stage::PRIMARY + 1, "Input: Trimmed OG");
+    o += &model(stage::PRIMARY + 2, "Output Raw logits");
+    if let Some(e) = &r.model_error {
+        o += &format!("    → Model error: {}
+", e.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    o += &model(stage::PRIMARY + 5, "Resampled mask");
+    let row = |label: &str, v: String| format!("{:<27}{v}\n", label);
+    o += &row("    EIX", r.eix.clone().unwrap_or_else(none));
+    o += &row("    Segmask coverage", r.mask_coverage.map_or_else(none, |c| format!("{c:.1}%")));
+    o += &row("    Segmask aspect ratio", r.mask_aspect.map_or_else(none, |a| format!("{a:.2}")));
+    o += &row("    Mask_too_small", flag(r.mask_too_small));
+    o += "\n";
+    o += &row("    Headcut", if r.headcut_on { "on" } else { "off" }.to_owned());
+    o += "\n";
+
+    // 90
+    o += &format!("90 {}{}\n", r.route.clone().unwrap_or_else(|| "[____]".to_owned()), failed(stage::R1_PLAN));
+    let sub = |x: Option<i64>, y: Option<i64>, w: Option<i64>, h: Option<i64>| {
+        format!("x: {}  y: {} w: {}  h: {}", num(x, 4), num(y, 4), num(w, 4), num(h, 4))
+    };
+    let b = r.bbox;
+    o += &format!(
+        "    bbox        {}\n",
+        sub(b.map(|b| b.x as i64), b.map(|b| b.y as i64), b.map(|b| b.w as i64), b.map(|b| b.h as i64))
+    );
+    let c = r.canvas;
+    o += &format!(
+        "    → canvas    {}\n",
+        sub(c.map(|c| c.0), c.map(|c| c.1), c.map(|c| c.2 as i64), c.map(|c| c.2 as i64))
+    );
+    let note = if r.note.is_empty() { "none".to_owned() } else { r.note.join(" | ") };
+    o += &format!("    note        {note}\n\n");
+
+    o += EXPLAINER;
+    o
 }
 
 // ---- picture builders -------------------------------------------------------------------------
@@ -396,5 +677,99 @@ fn overlay_edge_bars(
                 dst[2] = ((dst[2] as u16 + colour[2] as u16) / 2) as u8;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(x: u32, y: u32, w: u32, h: u32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    /// Image 11 of the core set, as the layout was designed on it. Filename and output size are made up.
+    fn sample() -> Record {
+        let mut rec = Record::default();
+        rec.filename = Some("11.jpg".into());
+        rec.full_res = Some((1385, 2000));
+        rec.working_res = Some((709, 1024));
+        rec.output_size = Some((1457, 1457));
+        rec.profile = Some("sRGB".into());
+        rec.bgc = Some("fefefe".into());
+        rec.fgc = Some("d71d22".into());
+        rec.kinds = Some([EdgeKind::Backdrop; 4]);
+        rec.proxy = Some(r(16, 318, 1369, 1374));
+        rec.proxy_share = Some(67.9);
+        rec.texture = Some(0.0);
+        rec.second_layer = Some(false);
+        rec.crop = Some(r(0, 160, 709, 709));
+        rec.levels = Some((23, 1.099, 255));
+        rec.mask_coverage = Some(42.3);
+        rec.mask_aspect = Some(0.6);
+        rec.eix = Some("0000".into());
+        rec.mask_too_small = Some(false);
+        rec.route = Some("[R1 - CenterAndStretch]".into());
+        rec.bbox = Some(r(21, 320, 1343, 1344));
+        rec.canvas = Some((-36, 263, 1457));
+        rec.sizes = vec![(11, (512, 512)), (12, (512, 512)), (15, (709, 709))];
+        rec
+    }
+
+    #[test]
+    fn the_log_follows_the_designed_layout() {
+        let expected = include_str!("../../tests/fixtures/log_layout_sample.txt");
+        assert_eq!(render(&sample()), expected);
+    }
+
+    #[test]
+    fn a_run_that_got_nowhere_still_prints_every_row() {
+        let log = render(&Record::default());
+        for needle in [
+            "Filename:              ____",
+            "BGC: #______           FGC: #______",
+            "    Bbox   x: ____  y: ____",
+            "    Segmask aspect ratio   ____",
+            "03 [BGTRIM] Analysis            ____",
+            "11 [ONNX]   Input: Trimmed OG   (_x_)",
+            "    EIX                    ____",
+            "    Headcut                off",
+            "90 [____]",
+            "    → canvas    x: ____  y: ____ w: ____  h: ____",
+            "    note        none",
+        ] {
+            assert!(log.contains(needle), "missing: {needle}\n{log}");
+        }
+        assert!(log.ends_with("orange = edge gated but cleared\n"));
+    }
+
+    #[test]
+    fn a_model_error_gets_its_row_and_bars_get_their_rows() {
+        let mut rec = sample();
+        rec.model_error = Some("session run failed:
+ out of memory".into());
+        rec.bars = Some(r(0, 187, 1024, 649));
+        rec.keep = Some(r(0, 187, 1024, 649));
+        let log = render(&rec);
+        assert!(log.contains("12 [ONNX]   Output Raw logits   (512x512)
+    → Model error: session run failed: out of memory
+15 [ONNX]"), "{log}");
+        assert!(log.contains("    bars               x:0 y:187 w:1024 h:649, keep x:0 y:187 w:1024 h:649;
+"), "{log}");
+        assert!(log.contains("    → Bars found, interior textured: bars cut
+"), "{log}");
+        assert!(log.contains("    → 67.9% of the kept area covered by the product proxy
+"), "{log}");
+        // No error, no row.
+        assert!(!render(&sample()).contains("Model error"));
+    }
+
+    #[test]
+    fn the_placeholder_is_grey_and_says_ko_only_for_a_ko_image() {
+        let plain = placeholder(false);
+        assert!(plain.pixels().all(|p| p.0 == [128, 128, 128]));
+        let ko = placeholder(true);
+        assert_eq!(ko.get_pixel(0, 0).0, [128, 128, 128]);
+        assert!(ko.pixels().any(|p| p.0 == [0, 0, 0]));
     }
 }
