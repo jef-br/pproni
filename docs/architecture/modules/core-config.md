@@ -10,6 +10,8 @@ Each constant's unit and owner stay at the constant in `src/core/config.rs`. Whe
   and [spec §5.1](../../specs/05-routing.md).
 * Shot classification (`WORKING_SIZE`, `GATE_MARGIN_PX`, `REFINE_*`, `GRAZE_RATIO_MAX`):
   [spec §3](../../specs/03-shot-classifier.md) and [1. Pipeline: why two resolutions](../01-why-two-resolutions.md).
+* R2 constants (`R2_*`): [core::shot_classifier::crop_plan](core-shot-classifier-crop-plan.md) and
+  [2026-12-02: R2 saliency crop](../../work-state/2026-12-02-r2-saliency-crop.md).
 * Mask size (`MASK_*`): [spec §5](../../specs/05-routing.md) and [debug tags](../02-debug-tags.md).
 * White bars (`FRAMING_*`): [core::framing](core-framing.md) and
   [Decided 2026-10-21: trims and framing](../../work-state/2026-10-21-trims-and-framing.md).

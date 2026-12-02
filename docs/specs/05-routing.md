@@ -7,7 +7,7 @@ Three routes, keyed on the edge-intersection verdict ([EIX](03-eix.md)):
 | Route | Verdict | Strategy |
 |---|---|---|
 | **R1** · Center & Stretch | the subject must be repositioned | move and grow the canvas so the subject's box is centred; edges the subject runs off stay where they are; new canvas is filled from the background |
-| **R2** · CropSquare | no usable mask, or no room to grow | largest square already in the frame, centred |
+| **R2** · CropSquare | no usable mask, or no room to grow | largest square already in the frame: centred when the mask frames the subject; on the salient part when there is no usable mask |
 | **R3** · Fallback | the subject runs off two opposite edges and is too wide (or too tall) for a square; or no verdict (a model error) | the whole image, uncropped, centred on a square canvas; white bands fill the rest |
 
 **KO images never reach routing** `BUILT`. A source too small to process is **KO**: a *failure*,
@@ -60,7 +60,7 @@ Everything else follows, per axis:
 | 2 opposite | that axis takes no margin and fills exactly | fill that whole axis |
 | 2 adjacent | both pinned, slack onto the two free sides | flush into the shared corner |
 | 3 | slack entirely onto the one free side | fill the boxed-in axis |
-| 4 | — no free side, no background: R2 | fully bled → CoG/MSR |
+| 4 | — no free side, no background: R2 | fully bled → centred square |
 | L+R | — capped below what the subject needs: R2 | (not previously listed) |
 
 Rows 0–3 go to R1 when the square fits, and to R3 when an axis blocked at both ends still

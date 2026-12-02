@@ -3,12 +3,13 @@
 [Up: docs home](../TOC-PProni.md)
 
 Read this first. Keep it short. Update it at the end of each work session.
-Last updated: 2026-11-25.
+Last updated: 2026-12-02.
 
 One file per decision or topic. A new decision gets its own dated file, listed at the top of
 "Decided".
 
 ## Decided (newest first)
+* [2026-12-02: R2 crops on the saliency map when there is no usable mask (ticket #28)](2026-12-02-r2-saliency-crop.md)
 * [2026-11-25: DirectML runs with metacommands off (the GPU verdict loss, ticket #29)](2026-11-25-gpu-metacommands-off.md)
 * [2026-11-13 to 19: flat background on R1: the flat gate, grazed edges (second test, patch fill), local gradient colours, the solid-background look](2026-11-13-flat-edge-gradients.md) — merged into `main` as 2.4.0; holds its open items
 * [2026-10-30: a headcut on a bars image leaves the bars out](2026-10-30-headcut-on-bars-image.md)

@@ -7,6 +7,7 @@
 //! See docs/architecture/modules/core-shot-classifier-route.md.
 
 use super::geometry::{Edge, Rect};
+use super::crop_plan::{self, R2Plan};
 use super::plan::{Pins, SquarePlan};
 use super::{Mask, ShotClassification};
 use crate::core::config;
@@ -60,7 +61,7 @@ pub enum Route {
     /// R1 — frame around the subject.
     CenterAndStretch(R1Job),
     /// R2 — crop a square out of the frame.
-    CropSquare,
+    CropSquare(R2Plan),
     /// R3 — fit the whole image into a square canvas.
     Fallback,
 }
@@ -70,7 +71,7 @@ impl Route {
     pub fn label(&self) -> &'static str {
         match self {
             Route::CenterAndStretch(_) => "[R1 - CenterAndStretch]",
-            Route::CropSquare => "[R2 - CropSquare]",
+            Route::CropSquare(_) => "[R2 - CropSquare]",
             Route::Fallback => "[R3 - Fallback]",
         }
     }
@@ -100,12 +101,16 @@ pub fn decide(prep: &Prepared, shot: Option<Shot<'_>>) -> Decision {
     let subject = shot.subject_bbox_in(prep);
     let plan = subject.and_then(|s| plan_square(prep, s, &class.touches_edges));
     let decided = |route: Route, note: Option<String>| Decision { route, subject, plan, note };
+    // R2 (ticket #28): with no usable mask, placed on the saliency map; with one, from the mask.
+    let pins = Pins::from_edges(&class.touches_edges);
+    let r2_saliency = || Route::CropSquare(crop_plan::from_saliency(&prep.original, &prep.working, pins));
+    let r2_mask = || Route::CropSquare(crop_plan::from_mask(&prep.original));
 
     // Nothing to frame around: cropping to this mask would blow the speck the segmenter latched
     // onto up to an 800px square. An empty mask (no box) is always too small, so it lands here too.
     // See docs/architecture/modules/core-processor-routes.md.
     let Some(subject_box) = subject.filter(|_| !class.mask_too_small) else {
-        return decided(Route::CropSquare, None);
+        return decided(r2_saliency(), None);
     };
     // No room to frame in: left+right only caps the square at the frame width, and the subject is
     // taller. See docs/architecture/modules/core-processor-routes.md.
@@ -113,7 +118,7 @@ pub fn decide(prep: &Prepared, shot: Option<Shot<'_>>) -> Decision {
         && class.touches_edges.contains(&Edge::Left)
         && class.touches_edges.contains(&Edge::Right);
     if horizontally_boxed_in || class.touches_edges.len() == 4 {
-        return decided(Route::CropSquare, None);
+        return decided(r2_mask(), None);
     }
 
     // R1 from here, unless nothing lets it work.
@@ -141,7 +146,7 @@ pub fn decide(prep: &Prepared, shot: Option<Shot<'_>>) -> Decision {
 pub fn send(prep: &Prepared, shot: Option<Shot<'_>>, route: &Route) -> RgbImage {
     match (route, shot) {
         (Route::CenterAndStretch(job), Some(shot)) => center_and_stretch::apply(prep, shot, *job),
-        (Route::CropSquare, Some(shot)) => crop_square::apply(prep, shot),
+        (Route::CropSquare(plan), Some(_)) => crop_square::apply(prep, plan),
         // Only R3 reaches here: `decide` names R1/R2 only for `Some`, so they take a plain `Shot`
         // and cannot be handed a state they can't serve.
         _ => fallback::apply(prep),
@@ -252,7 +257,7 @@ mod tests {
 
             let got = route_for(&verdict(&touches)).route;
             if boxed_in || bits == 0b1111 {
-                assert_eq!(got, Route::CropSquare, "bits {bits:04b} ({touches:?})");
+                assert!(matches!(got, Route::CropSquare(_)), "bits {bits:04b} ({touches:?})");
             } else if both_ends {
                 assert_eq!(got, Route::Fallback, "bits {bits:04b} ({touches:?})");
             } else {
@@ -267,7 +272,7 @@ mod tests {
         // behind it, so no route that frames around the mask can produce a sane result.
         for touches in [vec![], vec![Edge::Top], Edge::ALL.to_vec()] {
             let class = ShotClassification { mask_too_small: true, ..verdict(&touches) };
-            assert_eq!(route_for(&class).route, Route::CropSquare, "{touches:?}");
+            assert!(matches!(route_for(&class).route, Route::CropSquare(_)), "{touches:?}");
         }
     }
 
@@ -278,7 +283,7 @@ mod tests {
         let mask = Mask { width: 100, height: 100, data: vec![0u8; 100 * 100] };
         let class = verdict(&[]);
         let d = decide(&prep, Some(Shot { class: &class, mask: &mask, bgc: None }));
-        assert_eq!(d.route, Route::CropSquare);
+        assert!(matches!(d.route, Route::CropSquare(_)));
     }
 
     #[test]

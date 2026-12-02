@@ -337,7 +337,7 @@ fn gauss(a: u64, b: u64, c: u64) -> f32 {
 /// Stretch `seg` (the source, ordered from the product band outward) evenly to `total` pixels, one
 /// scale for all of it. With `total` not more than the source, the nearest `total` pixels are kept.
 /// See docs/architecture/modules/core-processor-routes-center-and-stretch.md.
-fn stretch_line(seg: &[Rgb<u8>], total: usize) -> Vec<Rgb<u8>> {
+pub(crate) fn stretch_line(seg: &[Rgb<u8>], total: usize) -> Vec<Rgb<u8>> {
     let n = seg.len();
     if total <= n {
         return seg[..total].to_vec();

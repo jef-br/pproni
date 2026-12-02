@@ -21,6 +21,7 @@ Detail moved out of source comments that had no other home in the docs
 | [core-runtime.md](core-runtime.md) | `src/core/runtime.rs` (why `DirectML.dll` is not embedded) |
 | [core-shot-classifier.md](core-shot-classifier.md) | `src/core/shot_classifier/` wiring, `gate`, `gpu_adapters` |
 | [core-shot-classifier-birefnet.md](core-shot-classifier-birefnet.md) | tensors, `DeformConv` rewrite, session memory, `logit`, loading |
+| [core-shot-classifier-crop-plan.md](core-shot-classifier-crop-plan.md) | R2's square: the two paths, spectral-residual saliency, the pins, the 80% / 42% rules |
 | [core-shot-classifier-geometry.md](core-shot-classifier-geometry.md) | who goes through `EdgeView`, `Grid` implementors |
 | [core-shot-classifier-plan.md](core-shot-classifier-plan.md) | R1's square: one rule for every edge count, when it is `None` |
 | [core-shot-classifier-refine.md](core-shot-classifier-refine.md) | graze test, trimap run walk |

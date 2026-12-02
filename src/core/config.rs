@@ -230,6 +230,29 @@ pub const R1_SOLID_BLUR_SIGMA_SHARE: f32 = 0.01;
 pub const R1_SOLID_RAMP_START: f32 = 0.33;
 pub const R1_SOLID_RAMP_END: f32 = 0.66;
 
+// ---- R2 · Crop square (ticket #28) -------------------------------------------------------------
+//
+// `shot_classifier::crop_plan` places R2's square on the saliency map (`shot_classifier::saliency`);
+// `processor::routes::crop_square` cuts it and stretches the background. See ticket #28.
+
+/// Longest side of the saliency map, in pixels (spectral residual works on a small copy).
+pub const R2_SALIENCY_SIDE: u32 = 64;
+
+/// Sigma, in saliency-map pixels, of the Gaussian that smooths the saliency map.
+pub const R2_SALIENCY_BLUR_SIGMA: f32 = 3.0;
+
+/// A map pixel is salient when its value is above this many times the map's mean. 4, not 3: at 3
+/// the region on image 6 reaches into the grey corner and the square misses the jewel.
+pub const R2_SALIENCY_THRESHOLD_X_MEAN: f32 = 4.0;
+
+/// The most of the salient region (MSR) a real-pixel square may cut off before R2 adds canvas
+/// instead. The user's value, 2026-12-01.
+pub const R2_LOSS_MAX: f32 = 0.20;
+
+/// The most a background band may be stretched to fill the new canvas: `(band + ext) / band` is at
+/// most `1 + R2_STRETCH_MAX`. Never exceeded. The user's value, 2026-12-01.
+pub const R2_STRETCH_MAX: f32 = 0.42;
+
 // ---- Per-edge trim + texture detector (textured scenes with flat bars) --------------------------
 //
 // A preprocessor-stage primitive, upstream of the mask. Working values, tuned only when an image shows a problem.

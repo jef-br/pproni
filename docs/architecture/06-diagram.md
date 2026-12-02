@@ -45,7 +45,7 @@ What each container now says:
 - **Shot Classifier** — segmentation (graphics card or CPU), pass-1 `gate`, pass-2 `refine_edge`, the
   graze test, the `ShotClassification` + `Mask`, and then `route::decide` with `plan_square`: the
   routing decisions live here, not in the routes. The model-error `None` (no verdict) is a node of
-  its own, because it is not the same thing as an empty edge list.
+  its own, because it is not the same thing as an empty edge list. `crop_plan.rs` and `saliency.rs` are one node (R2's square), with their three types beside it.
 - **Processor** — the three routes, `route::send` having picked one. R1 is a chain of nodes, one
   per module of `center_and_stretch`: `flatness`, `grazes`, the solid test, `compose` (with
   `inpaint` and `Silhouette` beside it), `gradients`, `patch`, `solid`, and `extend` for the

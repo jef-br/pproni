@@ -24,8 +24,11 @@ gate on a textured scene, which needs the pixels it has just produced.
 ## crop_square.rs (R2)
 
 The route for images where framing *around* the subject is the wrong move, either because there is
-no usable subject to frame around or because the frame cannot grow to hold one. It adds nothing: it
-takes the largest square the image already contains, centred.
+no usable subject to frame around or because the frame cannot grow to hold one. It takes the largest
+square the image already contains. Where it sits: with a mask that frames the subject, centred on the
+frame; with no usable mask, on the salient part of the picture
+([crop_plan](core-shot-classifier-crop-plan.md)). The only thing it can add is a little stretched
+background on untouched edges, when the square would cut off more than 20% of the salient region.
 
 Why each of its three verdicts (decided in `shot_classifier::route::decide`) lands here:
 
@@ -40,11 +43,14 @@ Why each of its three verdicts (decided in `shot_classifier::route::decide`) lan
 * 3. **All four edges bled.** The subject's box *is* the frame. Nowhere to put a margin, no background
   band anywhere to stretch from.
 
-**Centred on the frame, not on the mask.** In the first case the mask is not to be trusted. In the other two the subject runs off the frame, so its box is the frame on at least one side. Either way the frame is the safer anchor.
+**Centred on the frame in cases 2 and 3.** The subject runs off the frame, so its box is the frame on
+at least one side, and the mask and EIX decide: the largest square, centred. Saliency does not nudge
+it (2026-12-02: kept simple).
 
-**Room left for CoG/MSR.** A CoG/MSR square is the planned refinement this leaves room for (see
-[build status](../../specs/07-build-status.md)): anchor the crop on the saliency-weighted centre rather than the
-frame's middle.
+**Placed on the saliency map in case 1.** The mask is not to be trusted, so spectral-residual
+saliency finds the part of the picture that stands out (the jewel on 6) and the square centres on it.
+Touched edges never move. The how and why: [crop_plan](core-shot-classifier-crop-plan.md) and
+[work state 2026-12-02](../../work-state/2026-12-02-r2-saliency-crop.md).
 
 ## fallback.rs (R3)
 

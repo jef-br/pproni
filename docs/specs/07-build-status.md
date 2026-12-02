@@ -12,8 +12,8 @@
 | Route selection (R1/R2/R3) | `BUILT` |
 | R3 · Fallback | `BUILT` |
 | R1 · Center & Stretch | `BUILT` |
-| R2 · CropSquare | `BUILT` — largest centred square |
-| R2 · CoG/MSR guided crop | `PLANNED` — a refinement of the centred crop above: anchor on the saliency-weighted centre instead of the frame's middle. Described as a refinement in [core-processor-routes](../architecture/modules/core-processor-routes.md) and [core-processor-routes-center-and-stretch](../architecture/modules/core-processor-routes-center-and-stretch.md) |
+| R2 · CropSquare | `BUILT` — largest square: centred on the frame when the mask frames the subject, on the saliency map when there is no usable mask |
+| R2 · CoG/MSR guided crop | `BUILT` — spectral-residual saliency, only when there is no usable mask (ticket #28); see [crop_plan](../architecture/modules/core-shot-classifier-crop-plan.md) |
 | Output size envelope | `BUILT` — in the exporter |
 | Save JPEG + ICC | `BUILT` |
 | Single hardened exe, no install | `BUILT` — models + runtime embedded; see [architecture §5](../architecture/05-single-exe.md) |

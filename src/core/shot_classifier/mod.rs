@@ -5,12 +5,14 @@
 //! docs/architecture/modules/core-shot-classifier.md.
 
 pub mod birefnet;
+pub mod crop_plan;
 pub mod gate;
 pub mod geometry;
 mod gpu_adapters;
 pub mod plan;
 pub mod refine;
 pub mod route;
+pub mod saliency;
 pub mod sampling;
 pub mod segmentation;
 pub mod shotcode;

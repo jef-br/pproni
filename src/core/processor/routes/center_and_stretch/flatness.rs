@@ -108,7 +108,7 @@ pub(super) fn luma_at(img: &RgbImage, w: u32, h: u32) -> Vec<f32> {
 }
 
 /// Separable Gaussian blur, the edge pixel repeated past the border.
-pub(super) fn gaussian(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
+pub(crate) fn gaussian(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
     let radius = (3.0 * sigma).ceil() as i64;
     let mut kernel: Vec<f32> = (-radius..=radius).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp()).collect();
     let total: f32 = kernel.iter().sum();
