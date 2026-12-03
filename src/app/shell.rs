@@ -53,7 +53,8 @@ pub fn run() {
         theme::rule(),
     ];
 
-    let options = Options { enable_headcuts: pproni::core::config::PERMIT_HEADCUTS && ask_headcuts(&status, lang) };
+    // Branch pproni-basic-headcuts: the headcut question is answered yes, without asking.
+    let options = Options { enable_headcuts: true };
 
     let _ = std::fs::create_dir_all(&output);
     let _ = std::fs::create_dir_all(&backup);
@@ -84,6 +85,7 @@ pub fn run() {
 /// The one question before the batch: the running screen dimmed to the slug's grey, an empty bar,
 /// and the question on the callout line ("Close this window…" there) with a blinking block cursor
 /// after it. The real running screen then redraws over this one.
+#[allow(dead_code)]
 fn ask_headcuts(status: &[String; 2], lang: i18n::Lang) -> bool {
     let question = i18n::headcuts_question(lang);
     draw_top(status, true);
