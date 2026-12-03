@@ -38,7 +38,12 @@ pub struct ShotClassification {
 }
 
 /// Runs both passes for one instance: gate on all four edges, refine only the flagged ones.
-pub fn classify_instance(input: &RefinementInput, gate_margin_px: u32, params: RefineParams) -> ShotClassification {
+pub fn classify_instance(
+    input: &RefinementInput,
+    gate_margin_px: u32,
+    params: RefineParams,
+    trace: &mut trace::Session,
+) -> ShotClassification {
     let proximity = gate::gate(&input.instance.mask, gate_margin_px);
     let mut touches_edges = Vec::new();
     let mut refinements = Vec::with_capacity(proximity.near.len());
@@ -52,7 +57,7 @@ pub fn classify_instance(input: &RefinementInput, gate_margin_px: u32, params: R
 
     let mask_too_small =
         shotcode::mask_too_small(input.working_image, input.original_image, &input.instance.mask);
-    trace::record(|r| {
+    trace.record(|r| {
         r.eix = Some(shotcode::eix_bits(&touches_edges));
         r.mask_too_small = Some(mask_too_small);
     });

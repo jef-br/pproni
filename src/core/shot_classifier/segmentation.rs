@@ -2,6 +2,7 @@
 //! only on the [`Mask`]/[`Instance`] shapes. See docs/architecture/02-modules-shot-classifier.md.
 
 use super::geometry::{Grid, Rect};
+use crate::core::trace;
 
 /// A binary instance mask in *working-resolution* pixels (longest side `config::WORKING_SIZE`).
 /// Its boundary is not pixel-accurate, which is why [`super::refine`] exists. See
@@ -119,7 +120,7 @@ pub trait SegmentationModel {
     /// `Err` means no verdict (failed inference, unusable output), not "touches no edge": the image
     /// takes its no-verdict route and the batch goes on, no panic. See
     /// docs/architecture/01-why-classification-is-optional.md.
-    fn segment(&self, image: &image::RgbImage) -> Result<Vec<Instance>, String>;
+    fn segment(&self, image: &image::RgbImage, trace: &mut trace::Session) -> Result<Vec<Instance>, String>;
 }
 
 /// A model that is shown a crop of the frame but answers for the whole frame: the mask is pasted
@@ -140,12 +141,12 @@ impl<'a, M: SegmentationModel> CroppedModel<'a, M> {
 
 impl<M: SegmentationModel> SegmentationModel for CroppedModel<'_, M> {
     /// `image` is the crop itself.
-    fn segment(&self, image: &image::RgbImage) -> Result<Vec<Instance>, String> {
+    fn segment(&self, image: &image::RgbImage, trace: &mut trace::Session) -> Result<Vec<Instance>, String> {
         let (w, h) = self.canvas;
         let whole = Rect::from_bounds(0, 0, w.saturating_sub(1), h.saturating_sub(1));
         Ok(self
             .model
-            .segment(image)?
+            .segment(image, trace)?
             .into_iter()
             .map(|found| Instance { mask: found.mask.pasted_into(w, h, self.crop.x, self.crop.y), bbox: whole, ..found })
             .collect())
@@ -161,7 +162,7 @@ mod tests {
     struct AllForeground;
 
     impl SegmentationModel for AllForeground {
-        fn segment(&self, image: &RgbImage) -> Result<Vec<Instance>, String> {
+        fn segment(&self, image: &RgbImage, _trace: &mut trace::Session) -> Result<Vec<Instance>, String> {
             let (w, h) = image.dimensions();
             let mask = Mask { width: w, height: h, data: vec![255; (w * h) as usize] };
             Ok(vec![Instance { mask, bbox: Rect::from_bounds(0, 0, w - 1, h - 1), class_id: 0, confidence: 1.0 }])
@@ -174,7 +175,7 @@ mod tests {
         let crop = Rect { x: 30, y: 20, w: 40, h: 25 };
         let model = CroppedModel::new(&AllForeground, (100, 80), crop);
 
-        let found = model.segment(&RgbImage::new(40, 25)).unwrap().remove(0);
+        let found = model.segment(&RgbImage::new(40, 25), &mut trace::Session::inert()).unwrap().remove(0);
 
         assert_eq!((found.mask.width, found.mask.height), (100, 80));
         assert_eq!(found.mask.data.iter().filter(|&&v| v > 0).count(), 40 * 25);
@@ -187,7 +188,7 @@ mod tests {
     #[test]
     fn a_whole_frame_crop_changes_nothing() {
         let model = CroppedModel::new(&AllForeground, (50, 40), Rect { x: 0, y: 0, w: 50, h: 40 });
-        let found = model.segment(&RgbImage::new(50, 40)).unwrap().remove(0);
+        let found = model.segment(&RgbImage::new(50, 40), &mut trace::Session::inert()).unwrap().remove(0);
         assert!(found.mask.data.iter().all(|&v| v == 255));
     }
 

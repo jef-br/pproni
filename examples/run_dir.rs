@@ -86,7 +86,7 @@ fn main() {
         // Debug trace, with a `PPRONI_DEBUG_TAGS` marker next to run_dir.exe: stage images go next
         // to the outputs. See docs/architecture/02-debug-tags.md.
         let trace_target = output_dir.join(&file_name);
-        let _trace = pproni::core::trace::begin(&trace_target);
+        let mut trace = pproni::core::trace::begin(&trace_target);
 
         let image = match image::open(path) {
             Ok(img) => img.to_rgb8(),
@@ -96,7 +96,7 @@ fn main() {
             }
         };
 
-        let instances = match model.segment(&image) {
+        let instances = match model.segment(&image, &mut trace) {
             Ok(instances) => instances,
             Err(e) => {
                 println!("{file_name:<44}  {:>10}  <segment failed: {e}>", "-");
@@ -109,7 +109,7 @@ fn main() {
         let total = (image.width() * image.height()) as usize;
 
         let input = RefinementInput { working_image: &image, original_image: &image, instance: inst };
-        let result = classify_instance(&input, 20, RefineParams::default());
+        let result = classify_instance(&input, 20, RefineParams::default(), &mut trace);
 
         // --- shot code: BGC/FGC from the mask, EIX from the verdict (shared with the pipeline) ---
         let eix = eix_bits(&result.touches_edges);

@@ -35,7 +35,7 @@ What each container now says:
 - **App** — launch, `core::preflight` (unpack the embedded runtime, build the BiRefNet and headcut
   sessions, abort on failure), the desktop folder bootstrap, the headcut question, the `progress` and `i18n` files and `batch::run`'s rayon fan-out with its one level of subfolder
   recursion mirrored into `PPRONI-OUTPUT` and `PPRONI-BACKUP`.
-- **Core** — `core::process_file`'s order (prepare, classify, headcut, framing, colours, route,
+- **Core** — `core::process_file`'s order (prepare, classify, framing, headcut, colours, route,
   export), the headcut step, `core::framing`, `core::options` and `core::trace`.
 - **Preprocessor** — decode + EXIF, the unconditional alpha flatten onto white, the sRGB branch
   (an already-sRGB profile is skipped), the optimiser (colour balance, then the trim crop), the

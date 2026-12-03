@@ -12,4 +12,5 @@
 * Checked on the 62-image set: only 46 changed (headcut skipped: 349 px of room, 590 needed). Pass case
   only tried on made-up pictures (46 stretched taller): the headcut runs, bars stay out; the three touched
   edges then send it to R3, by the [2026-10-29 rule](2026-10-29-routing-in-shot-classifier.md).
-* Open: only 46 tests the 25%; it wants more bars-with-a-face examples to calibrate.
+* Settled 2026-12-03: the user said the 75% value is final and not part of the epic.
+* What changed since: [2026-12-03: the headcut epic plan](2026-12-03-headcut-epic-plan.md) (`headcut_in_bars` is gone; `bars_room` in `maria_antonieta` applies the rule).

@@ -5,15 +5,15 @@
 //! Every stage image and every row of `log.txt` is written for every image, whether or not the
 //! stage was reached: a stage never reached gets a grey placeholder picture and `_` in its slots.
 //! To add a stage: take the next free number in [`stage`], add its row to [`Record`] and
-//! [`render`], and call [`image`] where the picture exists, with a closure that builds it; it runs
-//! only while tracing. The files written: see docs/architecture/modules/core-trace.md.
+//! [`render`], and call [`Session::image`] where the picture exists, with a closure that builds it; it
+//! runs only while tracing. The files written: see docs/architecture/modules/core-trace.md.
 
 use super::config;
 use super::preprocessor::optimizer::EdgeKind;
 use super::shot_classifier::geometry::Rect;
 use super::shot_classifier::{Edge, Mask};
 use image::{Rgb, RgbImage};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Stage numbers. A group takes a block of ten so a stage can be added without renumbering.
@@ -44,7 +44,7 @@ pub fn coverage_pct(mask: &Mask) -> f64 {
 }
 
 /// Everything `log.txt` says about one image, one field per slot. A field nobody set prints as `_`.
-/// Edge arrays are in `[T, R, B, L]` order. Written through [`record`]; shown by [`render`].
+/// Edge arrays are in `[T, R, B, L]` order. Written through [`Session::record`]; shown by [`render`].
 #[derive(Default, Clone)]
 pub struct Record {
     pub filename: Option<String>,
@@ -95,29 +95,19 @@ pub struct Record {
     save_failed: Vec<u8>,
 }
 
-/// Held for the length of one image's run. Dropping it writes that image's `log.txt`.
+/// One image's trace handle: it travels with the image, as a `&mut Session` parameter to every
+/// call that records a row or saves a stage picture. Dropping it writes that image's `log.txt`.
+/// `Send`, not `Sync`. Inert (`state` is `None`) unless [`debug_enabled`]: nothing runs, nothing is written.
 pub struct Session {
-    owns: bool,
+    state: Option<State>,
 }
 
-mod live {
-    use super::Record;
-    use std::cell::RefCell;
-    use std::path::PathBuf;
-
-    pub struct State {
-        pub dir: PathBuf,
-        pub stem: String,
-        /// The output file's extension, for the KO export placeholder.
-        pub ext: String,
-        pub rec: Record,
-    }
-
-    // One image runs start to finish on one thread (rayon fans out across images, not inside one),
-    // so a thread-local is the right scope: parallel images never mix their logs.
-    thread_local! {
-        pub static CURRENT: RefCell<Option<State>> = const { RefCell::new(None) };
-    }
+struct State {
+    dir: PathBuf,
+    stem: String,
+    /// The output file's extension, for the KO export placeholder.
+    ext: String,
+    rec: Record,
 }
 
 /// `true` when a `PPRONI_DEBUG_TAGS` file sits next to the running executable. One lookup per
@@ -136,67 +126,31 @@ pub fn debug_enabled() -> bool {
 /// `output.parent()` under `output`'s file stem, as the exporter's `<stem>_segmask.jpg` does.
 pub fn begin(output: &Path) -> Session {
     if !debug_enabled() {
-        return Session { owns: false };
+        return Session::inert();
     }
-    let already = live::CURRENT.with(|c| c.borrow().is_some());
-    if already {
-        return Session { owns: false };
-    }
-    let dir = output.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
+    let dir = output.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
     let _ = std::fs::create_dir_all(&dir);
     let stem = output.file_stem().and_then(|s| s.to_str()).unwrap_or("image").to_owned();
     let ext = output.extension().and_then(|s| s.to_str()).unwrap_or("jpg").to_owned();
-    live::CURRENT.with(|c| *c.borrow_mut() = Some(live::State { dir, stem, ext, rec: Record::default() }));
-    Session { owns: true }
+    Session { state: Some(State { dir, stem, ext, rec: Record::default() }) }
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        if self.owns {
-            if let Some(state) = live::CURRENT.with(|c| c.borrow_mut().take()) {
-                // A stage never reached still gets its picture: grey, and no size in the log.
-                for index in ALL_STAGES {
-                    let path = state.dir.join(format!("{}  -  {index:02}.jpg", state.stem));
-                    if !state.rec.sizes.iter().any(|(i, _)| *i == index) && !state.rec.save_failed.contains(&index) {
-                        let grey = placeholder(state.rec.left_in_input);
-                        let _ = super::exporter::save::save_jpeg_srgb(&grey, &path, 90);
-                    }
-                }
-                // Every image leaves the same files. No verdict means no segmask: put a grey one
-                // there. An image left in INPUT has no export either: put a KO picture where it
-                // would be, named as a no-verdict export.
-                let segmask = state.dir.join(format!("{}_segmask.jpg", state.stem));
-                if !segmask.exists() {
-                    let _ = super::exporter::save::save_jpeg_srgb(&placeholder(state.rec.left_in_input), &segmask, 90);
-                }
-                if state.rec.left_in_input {
-                    let export = state.dir.join(format!(
-                        "{}--EIX={}.{}",
-                        state.stem,
-                        super::shot_classifier::shotcode::NO_VERDICT_EIX,
-                        state.ext
-                    ));
-                    let _ = placeholder(true).save(&export);
-                }
-                let path = state.dir.join(format!("{}  -  log.txt", state.stem));
-                let _ = std::fs::write(path, render(&state.rec));
-            }
-        }
+impl Session {
+    /// A handle that traces nothing, whatever the marker says: for callers with no image to trace.
+    pub fn inert() -> Session {
+        Session { state: None }
     }
-}
 
-/// Is a trace running on this thread? For callers that would otherwise build something expensive
-/// just to hand it to [`image`] or [`record`] — normally the closures make this unnecessary.
-#[allow(dead_code)]
-pub fn active() -> bool {
-    live::CURRENT.with(|c| c.borrow().is_some())
-}
+    /// Is this handle tracing? For callers that would otherwise build something expensive just to
+    /// hand it to [`Session::image`] or [`Session::record`] — normally the closures make this unnecessary.
+    #[allow(dead_code)]
+    pub fn active(&self) -> bool {
+        self.state.is_some()
+    }
 
-/// Save one stage as `<stem>  -  <index>.jpg`. `make` runs only while tracing.
-pub fn image(index: u8, make: impl FnOnce() -> RgbImage) {
-    live::CURRENT.with(|c| {
-        // Take the state out while `make` runs: it may itself call back into this module.
-        let Some(mut state) = c.borrow_mut().take() else { return };
+    /// Save one stage as `<stem>  -  <index>.jpg`. `make` runs only while tracing.
+    pub fn image(&mut self, index: u8, make: impl FnOnce() -> RgbImage) {
+        let Some(state) = self.state.as_mut() else { return };
         let img = make();
         let path = state.dir.join(format!("{}  -  {index:02}.jpg", state.stem));
         let saved = super::exporter::save::save_jpeg_srgb(&img, &path, 90);
@@ -207,18 +161,46 @@ pub fn image(index: u8, make: impl FnOnce() -> RgbImage) {
         } else {
             state.rec.sizes.push((index, (img.width(), img.height())));
         }
-        *c.borrow_mut() = Some(state);
-    });
-}
+    }
 
-/// Set fields of this image's [`Record`]. `set` runs only while tracing, so it may compute freely;
-/// it must not call back into this module.
-pub fn record(set: impl FnOnce(&mut Record)) {
-    live::CURRENT.with(|c| {
-        if let Some(state) = c.borrow_mut().as_mut() {
+    /// Set fields of this image's [`Record`]. `set` runs only while tracing, so it may compute freely.
+    pub fn record(&mut self, set: impl FnOnce(&mut Record)) {
+        if let Some(state) = self.state.as_mut() {
             set(&mut state.rec);
         }
-    });
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let Some(state) = self.state.take() else { return };
+        // A stage never reached still gets its picture: grey, and no size in the log.
+        for index in ALL_STAGES {
+            let path = state.dir.join(format!("{}  -  {index:02}.jpg", state.stem));
+            if !state.rec.sizes.iter().any(|(i, _)| *i == index) && !state.rec.save_failed.contains(&index) {
+                let grey = placeholder(state.rec.left_in_input);
+                let _ = super::exporter::save::save_jpeg_srgb(&grey, &path, 90);
+            }
+        }
+        // Every image leaves the same files. No verdict means no segmask: put a grey one
+        // there. An image left in INPUT has no export either: put a KO picture where it
+        // would be, named as a no-verdict export.
+        let segmask = state.dir.join(format!("{}_segmask.jpg", state.stem));
+        if !segmask.exists() {
+            let _ = super::exporter::save::save_jpeg_srgb(&placeholder(state.rec.left_in_input), &segmask, 90);
+        }
+        if state.rec.left_in_input {
+            let export = state.dir.join(format!(
+                "{}--EIX={}.{}",
+                state.stem,
+                super::shot_classifier::shotcode::NO_VERDICT_EIX,
+                state.ext
+            ));
+            let _ = placeholder(true).save(&export);
+        }
+        let path = state.dir.join(format!("{}  -  log.txt", state.stem));
+        let _ = std::fs::write(path, render(&state.rec));
+    }
 }
 
 /// The picture for a stage that was never reached: flat grey, with "IMG = KO" in black across the
@@ -762,6 +744,21 @@ mod tests {
 "), "{log}");
         // No error, no row.
         assert!(!render(&sample()).contains("Model error"));
+    }
+
+    /// 41.4 moves a handle inside a per-image value that crosses threads.
+    #[test]
+    fn the_handle_can_move_between_threads() {
+        fn send<T: Send>() {}
+        send::<Session>();
+    }
+
+    #[test]
+    fn an_inert_handle_runs_no_closure() {
+        let mut trace = Session::inert();
+        assert!(!trace.active());
+        trace.image(stage::ORIGINAL, || panic!("an inert handle must not build a picture"));
+        trace.record(|_| panic!("an inert handle must not run a record closure"));
     }
 
     #[test]

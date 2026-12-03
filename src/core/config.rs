@@ -269,6 +269,16 @@ pub const T_TEXTURE_HIGHPASS: f32 = 12.5;
 pub const R1_SEAM_CARVE_MAX_SEAM_ENERGY: f32 = 24.0;
 
 /// Headcut on a bars image: the room below the cut may fall short of the mask's width by at most this
-/// share, or no headcut is done and the bars rule centres the whole picture. The user's gut value;
-/// wants calibrating on more examples. See docs/work-state/2026-10-30-headcut-on-bars-image.md.
+/// share, or no headcut is done and the bars rule centres the whole picture. The user's value, settled;
+/// never change unasked. See docs/work-state/2026-10-30-headcut-on-bars-image.md.
 pub const HEADCUT_BARS_MAX_SHORTFALL: f32 = 0.25;
+
+/// Headcut with two or more faces: their philtrum lines count as one height when the highest and the
+/// lowest differ by at most this share of the picture's height (the picture after framing); the cut
+/// is then at their mean. Starting value, user's call.
+/// See docs/work-state/2026-12-03-headcut-epic-plan.md.
+pub const HEADCUT_SAME_HEIGHT_TOLERANCE: f32 = 0.02;
+
+/// Decimals of the headcut mark's value in the export (`ma:0.8000`). Starting value, user's call.
+/// See docs/work-state/2026-12-03-headcut-epic-plan.md.
+pub const MARK_DECIMALS: usize = 4;

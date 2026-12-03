@@ -32,20 +32,24 @@ pub struct ShotInputs<'a> {
     pub colors: &'a ShotColors,
 }
 
+/// `mark`: the headcut mark's value (share kept below the cut), or `None` when there is no cut.
+/// Only the image itself carries it, never the debug segmask.
 pub fn export(
     img: &RgbImage,
     dest: &Path,
     source: &Path,
     backup: &Path,
     shot: Option<ShotInputs<'_>>,
+    mark: Option<f32>,
+    trace: &mut trace::Session,
 )-> Result<(), String> {
     let sized = resize::to_envelope(img);
-    trace::record(|r| r.output_size = Some(sized.dimensions()));
+    trace.record(|r| r.output_size = Some(sized.dimensions()));
 
     if tags_enabled() {
-        write_tagged(&sized, dest, shot)?;
+        write_tagged(&sized, dest, shot, mark)?;
     } else {
-        save::save_jpeg_srgb(&sized, dest, config::JPEG_QUALITY)?;
+        save::save_jpeg_marked(&sized, dest, config::JPEG_QUALITY, mark)?;
     }
 
     move_to_backup(source, backup)
@@ -92,7 +96,12 @@ pub fn tags(eix: &str, colors: &ShotColors) -> String {
 
 /// Save `<stem>--EIX=...[...].<ext>` and, when there is a verdict, `<stem>_segmask.jpg` beside it.
 /// With no verdict there is no mask: the name carries `EIX=____` and no segmask is written.
-fn write_tagged(img: &RgbImage, dest: &Path, shot: Option<ShotInputs<'_>>) -> Result<(), String> {
+fn write_tagged(
+    img: &RgbImage,
+    dest: &Path,
+    shot: Option<ShotInputs<'_>>,
+    mark: Option<f32>,
+) -> Result<(), String> {
     let dir = dest.parent().unwrap_or_else(|| Path::new("."));
     let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("image");
     let ext = dest.extension().and_then(|s| s.to_str()).unwrap_or("jpg");
@@ -103,7 +112,7 @@ fn write_tagged(img: &RgbImage, dest: &Path, shot: Option<ShotInputs<'_>>) -> Re
     };
 
     let image_path = dir.join(format!("{stem}{tags}.{ext}"));
-    save::save_jpeg_srgb(img, &image_path, config::JPEG_QUALITY)?;
+    save::save_jpeg_marked(img, &image_path, config::JPEG_QUALITY, mark)?;
 
     if let Some(mask) = mask {
         save_segmask(mask, img.width(), img.height(), &dir.join(format!("{stem}_segmask.jpg")))?;

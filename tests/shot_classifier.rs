@@ -1,5 +1,6 @@
 use pproni::core::shot_classifier::segmentation::{Instance, Mask};
 use pproni::core::shot_classifier::{classify_instance, geometry::Rect, refine::RefineParams, refine::RefinementInput, Edge};
+use pproni::core::trace::Session;
 use image::{Rgb, RgbImage};
 
 /// A mid-grey image with the `subject` rectangle painted white, and its matching mask. Used as both
@@ -26,7 +27,7 @@ fn subject_touching_left_edge_is_detected() {
     let inst = instance(mask, Rect { x: 0, y: 60, w: 80, h: 80 });
     let input = RefinementInput { working_image: &image, original_image: &image, instance: &inst };
 
-    let result = classify_instance(&input, 20, RefineParams::default());
+    let result = classify_instance(&input, 20, RefineParams::default(), &mut Session::inert());
 
     assert!(result.touches_edges.contains(&Edge::Left), "expected Left edge to be flagged as touching");
     assert!(!result.touches_edges.contains(&Edge::Right));
@@ -40,7 +41,7 @@ fn subject_away_from_all_edges_is_not_touching() {
     let inst = instance(mask, Rect { x: 60, y: 60, w: 80, h: 80 });
     let input = RefinementInput { working_image: &image, original_image: &image, instance: &inst };
 
-    let result = classify_instance(&input, 20, RefineParams::default());
+    let result = classify_instance(&input, 20, RefineParams::default(), &mut Session::inert());
 
     assert!(result.touches_edges.is_empty(), "expected no edges flagged as touching, got {:?}", result.touches_edges);
 }
@@ -51,7 +52,7 @@ fn subject_touching_two_adjacent_edges() {
     let inst = instance(mask, Rect { x: 0, y: 0, w: 80, h: 80 });
     let input = RefinementInput { working_image: &image, original_image: &image, instance: &inst };
 
-    let result = classify_instance(&input, 20, RefineParams::default());
+    let result = classify_instance(&input, 20, RefineParams::default(), &mut Session::inert());
 
     assert!(result.touches_edges.contains(&Edge::Top));
     assert!(result.touches_edges.contains(&Edge::Left));
@@ -90,7 +91,7 @@ fn refinement_extends_the_mask_to_the_border_when_the_colour_continues() {
     let inst = instance(mask, Rect { x: 80, y: 60, w: 40, h: 130 });
     let input = RefinementInput { working_image: &image, original_image: &image, instance: &inst };
 
-    let result = classify_instance(&input, 20, RefineParams::default());
+    let result = classify_instance(&input, 20, RefineParams::default(), &mut Session::inert());
 
     // The raw mask stops 10px short of the bottom, so this verdict can only come from the matting
     // step reclassifying the unknown ring. If pass 2 were inert, this would be `false`.
@@ -107,7 +108,7 @@ fn refinement_does_not_extend_the_mask_when_the_colour_stops() {
     let inst = instance(mask, Rect { x: 80, y: 60, w: 40, h: 130 });
     let input = RefinementInput { working_image: &image, original_image: &image, instance: &inst };
 
-    let result = classify_instance(&input, 20, RefineParams::default());
+    let result = classify_instance(&input, 20, RefineParams::default(), &mut Session::inert());
 
     // Same geometry, but the last rows are background-coloured: matting must leave them background.
     assert!(
@@ -142,7 +143,7 @@ fn a_subject_the_frame_truncates_touches_the_border() {
     let inst = instance(mask, Rect { x: 70, y: 160, w: 60, h: 40 });
     let input = RefinementInput { working_image: &image, original_image: &image, instance: &inst };
 
-    let result = classify_instance(&input, 20, RefineParams::default());
+    let result = classify_instance(&input, 20, RefineParams::default(), &mut Session::inert());
 
     // Coverage is the same at 5px and 20px deep, so the ratio is 1.0 — a real bleed-off.
     assert!(
@@ -166,7 +167,7 @@ fn a_subject_that_only_grazes_the_border_does_not_touch_it() {
     let inst = instance(mask, Rect { x: 12, y: 160, w: 176, h: 40 });
     let input = RefinementInput { working_image: &image, original_image: &image, instance: &inst };
 
-    let result = classify_instance(&input, 20, RefineParams::default());
+    let result = classify_instance(&input, 20, RefineParams::default(), &mut Session::inert());
 
     // 20px wide at the border but 96px by 20 deep: mean coverage over the narrow band is well under
     // the wide band's, so the silhouette is running along the edge rather than off it.

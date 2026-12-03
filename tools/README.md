@@ -21,6 +21,14 @@ Not part of the model pipeline. Both run from the repo root and need only Python
 | `check_docs.py` | Finds every link and written-out path in the repo's text files and checks it resolves. Known non-links are listed in `check_docs_allow.tsv` with the reason. |
 | `check_comments.py` | Checks comment edits in `.rs` files against `docs/agent-knowledge/code-comments.md`: code unchanged, doc pointers resolve, nothing lost, sizes. |
 
+## Headcut proof
+
+Needs only Python. Run from the repo root as `python -I tools/headcut_proof.py <output folder> <csv path>`. The script is fixed: it stays the same bytes for every proof run.
+
+| Script | Does |
+|---|---|
+| `headcut_proof.py` | Reads a Pproni output folder and its subfolders. Writes one CSV row per image: file, EIX, route, cut or not, and the `ma:` mark. Skips segmasks, trace pictures and logs. |
+
 ## Rebuilding the shipped model from scratch
 
 ```

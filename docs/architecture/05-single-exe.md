@@ -20,7 +20,7 @@ compiled in:
   stock export: [models/README.md](../../models/README.md).
 - **The philtrum model.** `preprocessor::maria_antonieta` embeds a second ONNX export (YuNet,
   OpenCV Zoo, BSD-3-Clause) the same way: its path is `config::yunet_model_path!()`. Used
-  by `cut_above_philtrum` for the headcut feature; built once at startup by `core::preflight` so a
+  by `cut_line` for the headcut feature; built once at startup by `core::preflight` so a
   corrupt export aborts the batch loudly.
 - **The ONNX Runtime.** `core::runtime` embeds `onnxruntime-directml.dll` (~20MB, ORT 1.24, the
   DirectML build) the same way. It is the only runtime Pproni carries, and it serves

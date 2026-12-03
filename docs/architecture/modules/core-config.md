@@ -17,6 +17,10 @@ Each constant's unit and owner stay at the constant in `src/core/config.rs`. Whe
   [Decided 2026-10-21: trims and framing](../../work-state/2026-10-21-trims-and-framing.md).
 * Output size (`MIN_SIZE`, `MAX_SIZE`): [core::exporter](core-exporter.md) and [spec §1](../../specs/01-principles.md).
 * Edge detector (`T_*`): [core::preprocessor::optimizer](core-preprocessor-optimizer.md) and [core::framing](core-framing.md).
-* Headcut on a bars image (`HEADCUT_BARS_*`):
+* Headcut on a bars image (`HEADCUT_BARS_MAX_SHORTFALL`, used by `bars_room` in `maria_antonieta`):
   [2026-10-30: headcut on a bars image](../../work-state/2026-10-30-headcut-on-bars-image.md).
+* Headcut with two or more faces (`HEADCUT_SAME_HEIGHT_TOLERANCE`, used by `cut_line`): how much of the
+  picture's height the highest and lowest philtrum lines may differ by and still count as one height.
+  [2026-12-03: the headcut epic plan](../../work-state/2026-12-03-headcut-epic-plan.md).
+* Decimals of the `ma:` mark value (`MARK_DECIMALS`, used by `mark_segment` in `save.rs`): [core::exporter](core-exporter.md).
 * Output JPEG quality (`JPEG_QUALITY`): [spec §1](../../specs/01-principles.md).

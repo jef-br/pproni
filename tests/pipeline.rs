@@ -5,6 +5,7 @@
 use pproni::core::exporter::save;
 use pproni::core::options::Options;
 use pproni::core::preprocessor as load;
+use pproni::core::trace::Session;
 use image::{Rgb, Rgba, RgbaImage};
 use std::path::{Path, PathBuf};
 
@@ -17,7 +18,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn saved_jpeg_embeds_icc_and_reads_back_at_size() {
     for name in ["packshot_white.jpg", "packshot_tan.jpg", "hardshadow.jpg"] {
-        let prep = load::prepare(&fixture(name), &Options::default()).unwrap();
+        let prep = load::prepare(&fixture(name), &Options::default(), &mut Session::inert()).unwrap();
         let tmp = std::env::temp_dir().join(format!("pproni_test_icc_{name}"));
         save::save_jpeg_srgb(&prep.original, &tmp, 95).unwrap();
 
@@ -48,7 +49,7 @@ fn transparent_pixels_become_white() {
     let tmp = std::env::temp_dir().join("pproni_test_alpha_flatten.png");
     img.save(&tmp).unwrap();
 
-    let prep = load::prepare(&tmp, &Options::default()).unwrap();
+    let prep = load::prepare(&tmp, &Options::default(), &mut Session::inert()).unwrap();
     assert_eq!(*prep.original.get_pixel(5, 5), Rgb([255, 255, 255]));
     assert_eq!(*prep.original.get_pixel(50, 40), Rgb([200, 30, 30]));
     let _ = std::fs::remove_file(&tmp);

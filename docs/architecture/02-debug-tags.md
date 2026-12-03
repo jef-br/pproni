@@ -37,3 +37,6 @@ R1's margin). It never changes `EIX`. The flag is not in the file name. You can 
 The same marker also drives `core::trace`: when it is present, every image writes a per-stage
 trace (`<stem>  -  NN.jpg`, `<stem>  -  log.txt`) into the output image's folder, next to its
 `<stem>_segmask.jpg`. One switch for all debug output, debug and release alike.
+
+The renamed export carries the headcut's `ma:` mark, as the clean export does; the segmask and the
+trace pictures never carry it ([core-exporter](modules/core-exporter.md)).

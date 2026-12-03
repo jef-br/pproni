@@ -76,8 +76,8 @@ pub struct Prepared {
 }
 
 /// Load and homogenize in one call — what the pipeline uses.
-pub fn prepare(path: &Path, options: &Options) -> Result<Prepared, String> {
-    preprocess(load(path)?, options)
+pub fn prepare(path: &Path, options: &Options, trace: &mut trace::Session) -> Result<Prepared, String> {
+    preprocess(load(path)?, options, trace)
 }
 
 /// Decode `path`, apply its EXIF orientation, and keep its ICC profile for the sRGB conversion.
@@ -102,30 +102,30 @@ pub fn load(path: &Path) -> Result<Decoded, String> {
 /// optimised crop the model sees.
 ///
 /// `Err` when the optimiser finds nothing but backdrop: the image is not processed.
-pub fn preprocess(decoded: Decoded, options: &Options) -> Result<Prepared, String> {
+pub fn preprocess(decoded: Decoded, options: &Options, trace: &mut trace::Session) -> Result<Prepared, String> {
     let mut original = flatten_onto_white(&decoded.image);
-    trace::image(trace::stage::ORIGINAL, || original.clone());
-    trace::record(|r| r.full_res = Some(original.dimensions()));
+    trace.image(trace::stage::ORIGINAL, || original.clone());
+    trace.record(|r| r.full_res = Some(original.dimensions()));
 
     // Into sRGB before any pixel math. See docs/architecture/modules/core-preprocessor.md.
     if let Some(icc) = decoded.icc_profile.as_deref() {
         if is_srgb_profile(icc) {
-            trace::record(|r| r.profile = Some("sRGB".to_owned()));
+            trace.record(|r| r.profile = Some("sRGB".to_owned()));
         } else {
             let (converted, done) = convert_to_srgb(original, icc);
             original = converted;
             let name = profile_name(icc).unwrap_or_else(|| "?".to_owned());
-            trace::record(|r| r.profile = Some(if done { format!("{name} → sRGB") } else { format!("{name}, not converted") }));
+            trace.record(|r| r.profile = Some(if done { format!("{name} → sRGB") } else { format!("{name}, not converted") }));
         }
     } else {
-        trace::record(|r| r.profile = Some("none, taken as sRGB".to_owned()));
+        trace.record(|r| r.profile = Some("none, taken as sRGB".to_owned()));
     }
 
     // Bars round a textured scene are found on full resolution, before the mask exists; `original` stays
     // whole. See docs/architecture/modules/core-preprocessor-optimizer.md.
     let report = optimizer::detect_letterbox(&original);
     let letterbox = report.keep;
-    if trace::active() {
+    if trace.active() {
         // Stage 02. With no bars found the texture is never measured, so show the proxy on the
         // whole frame (trace only) to let it be judged on any image.
         let (proxy, texture, region) = match report.texture {
@@ -136,7 +136,7 @@ pub fn preprocess(decoded: Decoded, options: &Options) -> Result<Prepared, Strin
             }
         };
         let area = region.map_or(original.width() as u64 * original.height() as u64, |r| r.w as u64 * r.h as u64);
-        trace::record(|r| {
+        trace.record(|r| {
             r.kinds = Some(report.kinds);
             r.bars = report.bars;
             r.keep = report.keep;
@@ -144,15 +144,15 @@ pub fn preprocess(decoded: Decoded, options: &Options) -> Result<Prepared, Strin
             r.proxy_share = proxy.map(|p| 100.0 * (p.w as u64 * p.h as u64) as f64 / area.max(1) as f64);
             r.texture = Some(texture);
         });
-        trace::image(trace::stage::LETTERBOX, || trace::letterbox_view(&original, report.kinds, report.bars, proxy));
+        trace.image(trace::stage::LETTERBOX, || trace::letterbox_view(&original, report.kinds, report.bars, proxy));
     }
 
     let working = downscale_to_working(&original);
-    trace::record(|r| r.working_res = Some(working.dimensions()));
+    trace.record(|r| r.working_res = Some(working.dimensions()));
 
     // Only the model sees the balanced crop. `working` and `original` stay true colour: the exporter
     // composes from `original` and samples BGC/FGC from `working`.
-    let both = optimizer::optimize_both(&working)?;
+    let both = optimizer::optimize_both(&working, trace)?;
     let (model_input, crop) = (both.model_input, both.crop);
     let trims = Trims { first: both.first, second: both.second };
 
@@ -288,7 +288,7 @@ mod tests {
             }
         }
 
-        let prep = preprocess(Decoded { image: DynamicImage::ImageRgb8(img.clone()), icc_profile: None }, &Options::default()).unwrap();
+        let prep = preprocess(Decoded { image: DynamicImage::ImageRgb8(img.clone()), icc_profile: None }, &Options::default(), &mut trace::Session::inert()).unwrap();
 
         assert_eq!(prep.working, img, "working must be the untouched (here: not even resized) image");
         // A 30x30 product: the margin is the 10 px floor on every side.
@@ -329,6 +329,6 @@ mod tests {
     #[test]
     fn a_blank_image_is_an_error() {
         let img = RgbImage::from_pixel(64, 64, Rgb([240, 240, 240]));
-        assert!(preprocess(Decoded { image: DynamicImage::ImageRgb8(img), icc_profile: None }, &Options::default()).is_err());
+        assert!(preprocess(Decoded { image: DynamicImage::ImageRgb8(img), icc_profile: None }, &Options::default(), &mut trace::Session::inert()).is_err());
     }
 }

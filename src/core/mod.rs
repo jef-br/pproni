@@ -13,79 +13,34 @@ pub mod trace;
 use options::Options;
 use preprocessor::{maria_antonieta, Framing, Prepared, Trims};
 use shot_classifier::geometry::Rect;
-use shot_classifier::{Edge, Instance, Mask, ShotClassification};
+use shot_classifier::{Instance, Mask, ShotClassification};
 use std::path::Path;
 
 /// Full per-file pipeline.
 pub fn process_file(input: &Path, output: &Path, backup: &Path, options: &Options) -> Result<(), String> {
-    let _trace = trace::begin(output);
-    trace::record(|r| {
+    let mut trace = trace::begin(output);
+    trace.record(|r| {
         r.filename = input.file_name().map(|n| n.to_string_lossy().into_owned());
         r.headcut_on = options.enable_headcuts;
     });
-    let done = run_file(input, output, backup, options);
+    let done = run_file(input, output, backup, options, &mut trace);
     // An image the batch leaves in INPUT (too small, nothing but backdrop): its unreached stage
     // pictures say so.
     if done.is_err() {
-        trace::record(|r| r.left_in_input = true);
+        trace.record(|r| r.left_in_input = true);
     }
     done
 }
 
-fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options) -> Result<(), String> {
-    let mut prep = preprocessor::prepare(input, options)?;
+fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options, trace: &mut trace::Session) -> Result<(), String> {
+    let mut prep = preprocessor::prepare(input, options, trace)?;
     // KO: too small to process, so it fails and the batch leaves it in INPUT.
     // See docs/specs/05-routing.md.
     check_ko("source image", prep.original.width().max(prep.original.height()), UPSCALE)?;
     check_ko("trimmed image", longest_in_original(&prep, prep.trims.first), UPSCALE)?;
-    let mut classified = classify(&prep);
+    let mut classified = classify(&prep, trace);
     if let Some((class, mask)) = &classified {
         check_mask_ko(&prep, class, mask)?;
-    }
-
-    // Headcut (`maria_antonieta`): cut above the philtrum, then a Peel-style rebuild (original,
-    // working and mask cropped, the edge judge re-run, no second BiRefNet pass).
-    // See docs/work-state/2026-10-28-headcuts.md.
-    if options.enable_headcuts {
-        if let Some((class, mask)) = classified.as_ref() {
-            if headcut_eligible(class) {
-                if let Some(cut_y) = plan_headcut(&prep, mask) {
-                    let mut frame = Rect {
-                        x: 0,
-                        y: cut_y,
-                        w: prep.working.width(),
-                        h: prep.working.height().saturating_sub(cut_y),
-                    };
-                    // White bars are padding: leave them out of the cut picture, and cut only if enough
-                    // is left below the philtrum; if not, the bars rule below centres the whole picture.
-                    // See docs/work-state/2026-10-30-headcut-on-bars-image.md.
-                    let (bars, _) = framing::decide(
-                        prep.working.dimensions(),
-                        prep.trims.first,
-                        prep.trims.second,
-                        class.touches_edges.len(),
-                        mask_bounds(mask),
-                    );
-                    let mut cut = true;
-                    if let framing::Decision::Centre(content) = bars {
-                        let mask_w = mask_bounds(mask).map_or(0, |b| b.w);
-                        let (bars_frame, deep_enough) = headcut_in_bars(content, cut_y, mask_w);
-                        frame = bars_frame;
-                        cut = deep_enough;
-                    }
-                    if cut {
-                        let instance = Instance {
-                            mask: mask.cropped(frame),
-                            bbox: Rect { x: 0, y: 0, w: frame.w, h: frame.h },
-                            class_id: 0,
-                            confidence: 1.0,
-                        };
-                        prep = peel(&prep, frame);
-                        classified = Some(judge(&prep, instance));
-                    }
-                }
-            }
-        }
     }
 
     // Framing: is what trim 1 cut off padding (bars, centred by R1) or a frame (peeled here, the edge
@@ -113,11 +68,14 @@ fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options) -> Re
                     confidence: 1.0,
                 };
                 prep = peel(&prep, frame);
-                classified = Some(judge(&prep, instance));
+                classified = Some(judge(&prep, instance, trace));
             }
         }
         _ => {}
     }
+
+    // Headcut (`maria_antonieta`), on the picture after framing.
+    let mark = if options.enable_headcuts { headcut(&mut prep, &mut classified, trace) } else { None };
 
     // BGC/FGC, sampled once on every image with a verdict (R1 holds every pixel it invents to the
     // BGC), shared by the stage-90 log, the exporter's filename tag and R1.
@@ -130,8 +88,8 @@ fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options) -> Re
         .as_ref()
         .map(|(class, mask)| shot_classifier::route::Shot { class, mask, bgc });
     let decision = shot_classifier::route::decide(&prep, shot);
-    trace_stage_90(&prep, shot.as_ref(), &decision, colors.as_ref());
-    let img = shot_classifier::route::send(&prep, shot, &decision.route);
+    trace_stage_90(&prep, shot.as_ref(), &decision, colors.as_ref(), trace);
+    let img = shot_classifier::route::send(&prep, shot, &decision.route, trace);
     let shot = classified
         .as_ref()
         .zip(colors.as_ref())
@@ -141,7 +99,7 @@ fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options) -> Re
             class,
             colors,
         });
-    exporter::export(&img, output, input, backup, shot)
+    exporter::export(&img, output, input, backup, shot, mark, trace)
 }
 
 /// The picture cropped to `frame` (`working` coordinates): both resolutions, so R1 and the edge check
@@ -176,25 +134,25 @@ fn peel(prep: &Prepared, frame: Rect) -> Prepared {
 /// `shot_classifier::route` sends it down R3, which frames it without knowing where the subject is.
 /// The error text goes into the image's `log.txt` (debug mode only), under block 12.
 /// See docs/architecture/01-why-classification-is-optional.md.
-fn classify(prep: &Prepared) -> Option<(ShotClassification, Mask)> {
+fn classify(prep: &Prepared, trace: &mut trace::Session) -> Option<(ShotClassification, Mask)> {
     use crate::core::shot_classifier::{CroppedModel, SegmentationModel};
 
     // The model is shown only the optimiser's crop; its mask is put back into the full working frame.
     let found = model()
-        .and_then(|m| CroppedModel::new(m, prep.working.dimensions(), prep.crop).segment(&prep.model_input));
+        .and_then(|m| CroppedModel::new(m, prep.working.dimensions(), prep.crop).segment(&prep.model_input, trace));
     let instances = match found {
         Ok(instances) => instances,
         Err(e) => {
-            trace::record(|r| r.model_error = Some(e));
+            trace.record(|r| r.model_error = Some(e));
             return None;
         }
     };
     let instance = instances.into_iter().next()?;
-    Some(judge(prep, instance))
+    Some(judge(prep, instance, trace))
 }
 
 /// The edge verdict for one instance: pass 1 gate, pass 2 refinement. Needs no model.
-fn judge(prep: &Prepared, instance: Instance) -> (ShotClassification, Mask) {
+fn judge(prep: &Prepared, instance: Instance, trace: &mut trace::Session) -> (ShotClassification, Mask) {
     use crate::core::shot_classifier::{classify_instance, RefineParams, RefinementInput};
 
     let input = RefinementInput {
@@ -209,94 +167,97 @@ fn judge(prep: &Prepared, instance: Instance) -> (ShotClassification, Mask) {
         narrow_band_px: config::REFINE_NARROW_BAND_PX,
         graze_ratio_max: config::GRAZE_RATIO_MAX,
     };
-    let class = classify_instance(&input, config::GATE_MARGIN_PX, params);
+    let class = classify_instance(&input, config::GATE_MARGIN_PX, params, trace);
     // The final mask's numbers: a peel or headcut judges again, and its numbers replace the first's.
-    trace::record(|r| {
+    trace.record(|r| {
         r.mask_coverage = Some(trace::coverage_pct(&instance.mask));
         r.mask_aspect = mask_bounds(&instance.mask).map(|b| b.w as f64 / b.h as f64);
     });
     (class, instance.mask)
 }
 
-/// Headcut gate: fire only when at least one of Left and Right is free (not touched). Both touched
-/// (`x1x1`) is refused: there is no room on a side. See docs/work-state/2026-10-28-headcuts.md.
-fn headcut_eligible(class: &ShotClassification) -> bool {
-    let left = class.touches_edges.contains(&Edge::Left);
-    let right = class.touches_edges.contains(&Edge::Right);
-    !(left && right)
+/// The headcut step: `maria_antonieta` finds the cut line, what the cut keeps, and the verdict the
+/// cut picture is routed on; this cuts (`peel`, then `judge`). The cut is kept only when there is
+/// such a verdict and the cut picture is not KO; otherwise `prep` and `classified` go on as they
+/// were. Returns the mark for the export when the cut is kept: the share of the picture after framing
+/// that lies below the cut ([`kept_share`]); `None` for no cut.
+/// See docs/work-state/2026-12-03-headcut-epic-plan.md.
+fn headcut(prep: &mut Prepared, classified: &mut Option<(ShotClassification, Mask)>, trace: &mut trace::Session) -> Option<f32> {
+    let (_, mask) = classified.as_ref()?;
+    // `maria_antonieta` never sees bars: on a bars image it gets only the content box (white bars)
+    // or the letterbox's keep box; what the cut keeps is offset back by it.
+    let (content, bars) = match (prep.framing, prep.letterbox) {
+        (Framing::CentreContent(content), _) => (content, true),
+        (Framing::Free, Some(keep)) => (inside_in_working(prep, keep), true),
+        (Framing::Free, None) => (Rect { x: 0, y: 0, w: prep.working.width(), h: prep.working.height() }, false),
+    };
+    let picture = image::imageops::crop_imm(&prep.working, content.x, content.y, content.w, content.h).to_image();
+    let cut_y = maria_antonieta::cut_line(&picture, &mask.cropped(content), bars)?;
+    let keep = maria_antonieta::square_frame(content.w, content.h, cut_y);
+    let share = kept_share(content.h, keep);
+    let frame = Rect { x: content.x + keep.x, y: content.y + keep.y, ..keep };
+    let instance = Instance {
+        mask: mask.cropped(frame),
+        bbox: Rect { x: 0, y: 0, w: frame.w, h: frame.h },
+        class_id: 0,
+        confidence: 1.0,
+    };
+
+    // The uncut picture and verdict move aside, never copied, and come back if the cut is not kept;
+    // so do the log rows the trial `judge` overwrites, so an uncut image logs as without headcuts.
+    let mut logged = None;
+    trace.record(|r| logged = Some((r.eix.clone(), r.mask_too_small, r.mask_coverage, r.mask_aspect)));
+    let cut = peel(prep, frame);
+    let uncut = (std::mem::replace(prep, cut), std::mem::replace(classified, None));
+    let (judged, cut_mask) = judge(prep, instance, trace);
+    let route_of = |verdict: &ShotClassification| {
+        let shot = shot_classifier::route::Shot { class: verdict, mask: &cut_mask, bgc: None };
+        shot_classifier::route::decide(prep, Some(shot)).route
+    };
+    let not_ko = |verdict: &ShotClassification| {
+        check_ko("cut image", prep.original.width().max(prep.original.height()), UPSCALE).is_ok()
+            && check_mask_ko(prep, verdict, &cut_mask).is_ok()
+    };
+    let verdict = uncut
+        .1
+        .as_ref()
+        .and_then(|(before, _)| maria_antonieta::cut_verdict(before, &judged, route_of))
+        .filter(not_ko);
+    match verdict {
+        Some(verdict) => {
+            // The log's EIX is the verdict the cut picture is routed on, as in the file name's tag.
+            let eix = shot_classifier::shotcode::eix_bits(&verdict.touches_edges);
+            trace.record(|r| r.eix = Some(eix));
+            *classified = Some((verdict, cut_mask));
+            Some(share)
+        }
+        None => {
+            (*prep, *classified) = uncut;
+            if let Some(logged) = logged {
+                trace.record(|r| (r.eix, r.mask_too_small, r.mask_coverage, r.mask_aspect) = logged);
+            }
+            None
+        }
+    }
 }
 
-/// Headcut on a bars image: the picture to cut is the content box (`working` coordinates, trim 1's box)
-/// from the philtrum `cut_y` down, so the bars stay out. The bool is true when the room below the
-/// cut falls short of the mask's width by at most `HEADCUT_BARS_MAX_SHORTFALL`.
-/// See docs/work-state/2026-10-30-headcut-on-bars-image.md.
-fn headcut_in_bars(content: Rect, cut_y: u32, mask_w: u32) -> (Rect, bool) {
-    let top = cut_y.max(content.y);
-    let room = (content.y + content.h).saturating_sub(top);
-    let need = (1.0 - config::HEADCUT_BARS_MAX_SHORTFALL) * mask_w as f32;
-    (Rect { x: content.x, y: top, w: content.w, h: room }, room as f32 >= need)
+/// The mark's value: the rows `keep` (the square frame rule's result) takes below the cut, over the
+/// `picture_h` rows of the picture after framing (bars and frames gone). The rule's side crop
+/// changes the width only, so it does not change the value.
+fn kept_share(picture_h: u32, keep: Rect) -> f32 {
+    keep.h as f32 / picture_h as f32
 }
 
-/// Build the headcut sub-section from `prep.model_input` and the mask, call `cut_above_philtrum`, and
-/// return the cut y in `working` coordinates — `None` when there is no mask box, no face, or
-/// the detected cut lands at the top/bottom of the section (which `cut_above_philtrum` already refuses).
-///
-/// Section geometry (model-input coords): see docs/work-state/2026-10-28-headcuts.md. The side is
-/// clamped to the model-input bounds, so a mask that reaches them yields a smaller section (SCRFD
-/// doesn't require a strict square).
-fn plan_headcut(prep: &Prepared, mask: &Mask) -> Option<u32> {
-    let bbox = mask_bounds(mask)?;
-    let crop = prep.crop;
-    let (mw, mh) = prep.model_input.dimensions();
-    if mw == 0 || mh == 0 || bbox.w == 0 || bbox.h == 0 {
-        return None;
-    }
-
-    // Mask box in model-input coords (mask lives in working coords; model_input is cut from
-    // working at `crop`). Clamp into the model-input frame.
-    let mx = bbox.x.saturating_sub(crop.x);
-    let my = bbox.y.saturating_sub(crop.y);
-    let mx = mx.min(mw.saturating_sub(1));
-    let my = my.min(mh.saturating_sub(1));
-    let mw_box = bbox.w.min(mw.saturating_sub(mx));
-    let mh_box = bbox.h.min(mh.saturating_sub(my));
-    if mw_box == 0 || mh_box == 0 {
-        return None;
-    }
-
-    let top_third_h = mh_box.div_ceil(3);
-    let margin = ((config::TRIM_MARGIN_SHARE * mw_box as f64).round() as u32)
-        .max(config::TRIM_MARGIN_MIN_PX);
-    let side = top_third_h.max(mw_box + margin);
-
-    // Centre the square horizontally on the mask box; it starts at the mask box's top.
-    let cx = mx + mw_box / 2;
-    let half = side / 2;
-    let section_x = cx.saturating_sub(half).min(mw.saturating_sub(1));
-    let section_w = side.min(mw.saturating_sub(section_x));
-    let section_y = my;
-    let section_h = side.min(mh.saturating_sub(section_y));
-    if section_w == 0 || section_h == 0 {
-        return None;
-    }
-
-    let section =
-        image::imageops::crop_imm(&prep.model_input, section_x, section_y, section_w, section_h)
-            .to_image();
-
-    let cropped = maria_antonieta::cut_above_philtrum(&section)?;
-    let cut_y_section = section_h.saturating_sub(cropped.height());
-    if cut_y_section == 0 {
-        return None;
-    }
-
-    // section → model_input → working.
-    let cut_y_model_input = section_y + cut_y_section;
-    let cut_y_working = (cut_y_model_input + crop.y).min(prep.working.height().saturating_sub(1));
-    if cut_y_working == 0 {
-        return None;
-    }
-    Some(cut_y_working)
+/// `r` (`original` coordinates) in `working` coordinates, rounded inward so it takes in no pixel
+/// outside `r`.
+fn inside_in_working(prep: &Prepared, r: Rect) -> Rect {
+    let (ow, oh) = prep.original.dimensions();
+    let (ww, wh) = prep.working.dimensions();
+    let start = |v: u32, to: u32, from: u32| (v as u64 * to as u64).div_ceil(from.max(1) as u64) as u32;
+    let end = |v: u32, to: u32, from: u32| (v as u64 * to as u64 / from.max(1) as u64) as u32;
+    let (x0, y0) = (start(r.x, ww, ow), start(r.y, wh, oh));
+    let (x1, y1) = (end(r.x + r.w, ww, ow), end(r.y + r.h, wh, oh));
+    Rect { x: x0, y: y0, w: x1.saturating_sub(x0), h: y1.saturating_sub(y0) }
 }
 
 /// The tight box around everything the mask marks, or `None` for an empty mask.
@@ -379,8 +340,9 @@ fn trace_stage_90(
     shot: Option<&shot_classifier::route::Shot<'_>>,
     decision: &shot_classifier::route::Decision,
     colors: Option<&exporter::colors::ShotColors>,
+    trace: &mut trace::Session,
 ) {
-    if !trace::active() {
+    if !trace.active() {
         return;
     }
 
@@ -391,14 +353,14 @@ fn trace_stage_90(
         .unwrap_or_default();
     let touching: Vec<_> = shot.map(|s| s.class.touches_edges.clone()).unwrap_or_default();
     let plan_tuple = plan.as_ref().map(|p| (p.x, p.y, p.side));
-    trace::image(trace::stage::R1_PLAN, || {
+    trace.image(trace::stage::R1_PLAN, || {
         trace::plan_view(&prep.original, subject, plan_tuple, &gated, &touching)
     });
 
     // The slots of block 90 and the header's colours. EIX and the mask numbers were recorded by the
     // edge check itself. BGC/FGC come from the one sample taken in `process_file`.
     let (bgc, fgc) = (colors.and_then(|c| c.bgc.clone()), colors.and_then(|c| c.fgc.clone()));
-    trace::record(|r| {
+    trace.record(|r| {
         r.route = Some(decision.route.label().to_owned());
         r.bbox = subject;
         r.canvas = plan_tuple;
@@ -429,36 +391,6 @@ pub fn backend() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The only skip case: both Left and Right touched (no room on a side).
-    #[test]
-    fn headcut_gate_fires_when_a_side_is_free() {
-        let mk = |edges: Vec<Edge>| ShotClassification {
-            touches_edges: edges,
-            ..ShotClassification::default()
-        };
-
-        // 0000 — free-standing: both sides free, gate passes.
-        assert!(headcut_eligible(&mk(vec![])));
-        // 1000 — Top only: both L and R free, gate passes.
-        assert!(headcut_eligible(&mk(vec![Edge::Top])));
-        // 0001 — Left touched, Right free: gate passes.
-        assert!(headcut_eligible(&mk(vec![Edge::Left])));
-        // 0100 — Right touched, Left free: gate passes.
-        assert!(headcut_eligible(&mk(vec![Edge::Right])));
-        // 1100 — Top + Right: Left free, gate passes.
-        assert!(headcut_eligible(&mk(vec![Edge::Top, Edge::Right])));
-
-        // 0101 — Left + Right: both pinned, gate refuses.
-        assert!(!headcut_eligible(&mk(vec![Edge::Left, Edge::Right])));
-        // 1111 — all four: both pinned, gate refuses.
-        assert!(!headcut_eligible(&mk(vec![
-            Edge::Top,
-            Edge::Right,
-            Edge::Bottom,
-            Edge::Left
-        ])));
-    }
 
     /// A 2000x1000 original with a 1000x500 working copy (scale 2), trim 1 box `first`.
     fn ko_prep(first: Rect) -> Prepared {
@@ -540,22 +472,29 @@ mod tests {
         assert!(check_ko("trimmed image", longest_in_original(&small_trim, small_trim.trims.first), UPSCALE).is_err());
     }
 
+    /// The mark is rows kept over the framed picture's height: 100 rows cut at row 20 give 0.8, and
+    /// the square frame rule's side crop (a 1000-wide, 100-tall picture crops to 80x80) leaves it.
     #[test]
-    fn a_headcut_on_bars_leaves_the_bars_out_and_needs_enough_room() {
-        let r = |x, y, w, h| Rect { x, y, w, h };
-        // 46: content 1024x649 at y=187, cut at 487, mask 786 wide: 349 px of room, 590 needed.
-        let (frame, cut) = headcut_in_bars(r(0, 187, 1024, 649), 487, 786);
-        assert_eq!(frame, r(0, 487, 1024, 349));
-        assert!(!cut);
-        // A deeper picture (498 px of room, mask 571 wide, 428 needed): cut, bars still out.
-        let (frame, cut) = headcut_in_bars(r(0, 58, 669, 907), 467, 571);
-        assert_eq!(frame, r(0, 467, 669, 498));
-        assert!(cut);
-        // Exactly 75% of the mask width is enough.
-        assert!(headcut_in_bars(r(0, 0, 800, 600), 0, 800).1);
-        assert!(!headcut_in_bars(r(0, 0, 800, 599), 0, 800).1);
-        // A cut above the content box is clamped to the box's top.
-        assert_eq!(headcut_in_bars(r(0, 100, 800, 700), 40, 800).0, r(0, 100, 800, 700));
+    fn the_mark_is_the_share_of_rows_kept_below_the_cut() {
+        let wide = maria_antonieta::square_frame(1000, 100, 20);
+        assert_eq!(wide.w, 80, "the side crop applies");
+        assert_eq!(kept_share(100, wide), 0.8);
+        assert_eq!(kept_share(100, maria_antonieta::square_frame(50, 100, 20)), 0.8);
+    }
+
+    /// The letterbox's keep box (`original` coordinates) in `working` ones: rounded inward, and
+    /// unchanged when the two are the same size.
+    #[test]
+    fn a_keep_box_in_working_coordinates_takes_in_no_bar() {
+        let mut prep = ko_prep(Rect { x: 0, y: 0, w: 1000, h: 500 });
+        // Scale 0.5: x 101..1899 becomes 50.5..949.5, so 51..949 inward; y 50..950 becomes 25..475.
+        assert_eq!(
+            inside_in_working(&prep, Rect { x: 101, y: 50, w: 1798, h: 900 }),
+            Rect { x: 51, y: 25, w: 898, h: 450 }
+        );
+        prep.original = image::RgbImage::new(1000, 500);
+        let same = Rect { x: 101, y: 50, w: 798, h: 400 };
+        assert_eq!(inside_in_working(&prep, same), same);
     }
 }
 

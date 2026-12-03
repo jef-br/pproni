@@ -13,6 +13,7 @@ use super::{Mask, ShotClassification};
 use crate::core::config;
 use crate::core::preprocessor::{Framing, Prepared};
 use crate::core::processor::routes::{center_and_stretch, crop_square, fallback};
+use crate::core::trace;
 use image::RgbImage;
 
 /// What the classifier produced for one image: the edge verdict and the mask it was read from,
@@ -143,10 +144,10 @@ pub fn decide(prep: &Prepared, shot: Option<Shot<'_>>) -> Decision {
 }
 
 /// Send the image to the route that [`decide`] named, and return what it makes.
-pub fn send(prep: &Prepared, shot: Option<Shot<'_>>, route: &Route) -> RgbImage {
+pub fn send(prep: &Prepared, shot: Option<Shot<'_>>, route: &Route, trace: &mut trace::Session) -> RgbImage {
     match (route, shot) {
         (Route::CenterAndStretch(job), Some(shot)) => center_and_stretch::apply(prep, shot, *job),
-        (Route::CropSquare(plan), Some(_)) => crop_square::apply(prep, plan),
+        (Route::CropSquare(plan), Some(_)) => crop_square::apply(prep, plan, trace),
         // Only R3 reaches here: `decide` names R1/R2 only for `Some`, so they take a plain `Shot`
         // and cannot be handed a state they can't serve.
         _ => fallback::apply(prep),

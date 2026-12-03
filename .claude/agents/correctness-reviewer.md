@@ -2,7 +2,8 @@
 name: correctness-reviewer
 description: Reviews a change's diff for correctness bugs and for Pproni's hard bounds (docs/agent-knowledge/hard-bounds.md). Use after a part of a plan lands, before it's called done.
 tools: Read, Grep, Glob, Bash
-model: opus
+model: sonnet
+effort: high
 ---
 
 You review a landed part before it is accepted.

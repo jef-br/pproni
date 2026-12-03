@@ -1,13 +1,18 @@
-//! Headcutting. Finds a human face in a square sub-section of the optimised image and returns the
-//! section with everything above the philtrum (between nose and upper lip) removed. The only public
-//! entry is [`cut_above_philtrum`]; [`preflight`] builds the session at startup. The caller gates on EIX and
-//! rebuilds `Prepared`.
+//! Headcutting: every headcut rule lives here. [`cut_line`] finds where to cut the picture after
+//! framing (faces found by YuNet in a square at the top of the mask box), [`square_frame`] what the
+//! cut keeps, and [`cut_verdict`] the verdict the cut picture is routed on, or none (no cut);
+//! [`preflight`] builds the session at startup. `core::run_file` runs these steps and does the
+//! cutting itself; this module never sees bars or a frame.
 //!
-//! Model: YuNet, a tiny face detector with five landmarks per face. No face, or more than one
-//! (user's rule: never multiple philtra on one image) → `None`. Decisions: see
+//! Model: YuNet, a tiny face detector with five landmarks per face. The rules: see
+//! docs/work-state/2026-12-03-headcut-epic-plan.md. The model and the earlier decisions: see
 //! docs/work-state/2026-10-28-headcuts.md. Embedding: see docs/architecture/05-single-exe.md.
 //! YuNet's input and outputs: see docs/architecture/modules/core-preprocessor-maria-antonieta.md.
 
+use crate::core::config;
+use crate::core::shot_classifier::geometry::Rect;
+use crate::core::shot_classifier::route::Route;
+use crate::core::shot_classifier::{Edge, Mask, ShotClassification};
 use image::{imageops, RgbImage};
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
@@ -39,6 +44,10 @@ const STRIDES: [u32; 3] = [8, 16, 32];
 const KP_NOSE: usize = 2;
 const KP_MOUTH_RIGHT: usize = 3;
 const KP_MOUTH_LEFT: usize = 4;
+
+/// The verdicts the cut picture is routed on, in turn: the edges set to touched over its own judged
+/// verdict. EIX order Top Right Bottom Left, `x` as judged: `11x1`, then `1xxx`, then `1x1x`.
+const CASCADE: [&[Edge]; 3] = [&[Edge::Top, Edge::Right, Edge::Left], &[Edge::Top], &[Edge::Top, Edge::Bottom]];
 
 /// Shared philtrum-detection session: the embedded YuNet model wrapped in an ORT `Session`, plus
 /// the input name read from the model at load time. All other sizes are fixed by `INPUT_SIZE` and
@@ -97,14 +106,121 @@ pub fn preflight() -> Result<(), String> {
     Ok(())
 }
 
-/// Headcut on `section`: if exactly one face is detected with a philtrum, return the section
-/// cropped so row 0 of the result sits at the philtrum y; otherwise `None` and the caller leaves
-/// the picture alone. `section` is a square sub-section of `Prepared::model_input`, sized by the
-/// caller (model-input coords). See docs/work-state/2026-10-28-headcuts.md.
-pub fn cut_above_philtrum(section: &RgbImage) -> Option<RgbImage> {
+/// Where to cut `picture` (working resolution, after framing, bars left out), whose subject is
+/// `mask` (the same size): the first row the cut keeps, or `None` for no cut. YuNet looks for faces
+/// in a square at the top of the mask box; `face_cut` turns what it finds into the line. `bars`:
+/// `picture` is the box inside bars, so the line must also pass `bars_room`.
+pub fn cut_line(picture: &RgbImage, mask: &Mask, bars: bool) -> Option<u32> {
     let s = session().ok()?;
-    let y = detect_philtrum(s, section)?;
-    Some(cut_head(section, y))
+    let bbox = mask.bounds()?;
+    let at = section(picture.dimensions(), bbox)?;
+    let crop = imageops::crop_imm(picture, at.x, at.y, at.w, at.h).to_image();
+    let faces = detect_philtra(s, &crop)?;
+    let cut_y = at.y + face_cut(&faces, picture.height())?;
+    (!bars || bars_room(picture.height(), cut_y, bbox.w)).then_some(cut_y)
+}
+
+/// The bars rule, for a picture that is the box inside bars: the rows a cut at `cut_y` keeps of a
+/// picture `height` rows tall must fall short of the mask box's width `mask_w` by at most
+/// `HEADCUT_BARS_MAX_SHORTFALL` of it. See docs/work-state/2026-10-30-headcut-on-bars-image.md.
+fn bars_room(height: u32, cut_y: u32, mask_w: u32) -> bool {
+    let room = height.saturating_sub(cut_y);
+    room as f32 >= (1.0 - config::HEADCUT_BARS_MAX_SHORTFALL) * mask_w as f32
+}
+
+/// The square frame rule: what a cut at row `cut_y` keeps of a `width` x `height` picture, in its
+/// coordinates. Every row from `cut_y` down; when that is less tall than the picture is wide, left
+/// and right are cropped equally to a square (an odd pixel comes off the right).
+pub fn square_frame(width: u32, height: u32, cut_y: u32) -> Rect {
+    let h = height.saturating_sub(cut_y);
+    if h >= width {
+        return Rect { x: 0, y: cut_y, w: width, h };
+    }
+    Rect { x: (width - h) / 2, y: cut_y, w: h, h }
+}
+
+/// The verdict the cut picture is routed on from here on (routing, R1's pins, the EIX tag): the
+/// first of `CASCADE` that `route_of` sends to a route `keeps_cut` accepts, or `None` (no cut).
+/// `before` is the verdict before the cut, `judged` the cut picture's own.
+pub fn cut_verdict(
+    before: &ShotClassification,
+    judged: &ShotClassification,
+    route_of: impl Fn(&ShotClassification) -> Route,
+) -> Option<ShotClassification> {
+    CASCADE
+        .iter()
+        .map(|forced| with_touched(judged, forced))
+        .find(|verdict| keeps_cut(before, &route_of(verdict)))
+}
+
+/// The headcut gate, on the route the cut picture takes: R1 or R2 keeps the cut, R3 does not. No
+/// verdict is refused, but a picture with Left and Right touched before the cut (`x1x1`) cannot go
+/// to R1 (center & stretch), so for it only R2 keeps the cut.
+fn keeps_cut(before: &ShotClassification, route: &Route) -> bool {
+    let left_and_right =
+        before.touches_edges.contains(&Edge::Left) && before.touches_edges.contains(&Edge::Right);
+    match route {
+        Route::CenterAndStretch(_) => !left_and_right,
+        Route::CropSquare(_) => true,
+        Route::Fallback => false,
+    }
+}
+
+/// `judged` with the `forced` edges set to touched and the rest as judged, kept in EIX order.
+fn with_touched(judged: &ShotClassification, forced: &[Edge]) -> ShotClassification {
+    ShotClassification {
+        touches_edges: Edge::ALL
+            .into_iter()
+            .filter(|e| forced.contains(e) || judged.touches_edges.contains(e))
+            .collect(),
+        mask_too_small: judged.mask_too_small,
+        refinements: judged.refinements.clone(),
+    }
+}
+
+/// The square YuNet looks in, in the coordinates of a `picture` (width, height): at the top of the
+/// mask box `bbox`, centred on it, its side the larger of a third of the box's height and its width
+/// plus the trim margin. Clamped to the picture, so it may come out smaller and not square.
+/// See docs/work-state/2026-10-28-headcuts.md.
+fn section(picture: (u32, u32), bbox: Rect) -> Option<Rect> {
+    let (pw, ph) = picture;
+    if pw == 0 || ph == 0 || bbox.w == 0 || bbox.h == 0 {
+        return None;
+    }
+    let mx = bbox.x.min(pw - 1);
+    let my = bbox.y.min(ph - 1);
+    let mw_box = bbox.w.min(pw - mx);
+    let mh_box = bbox.h.min(ph - my);
+
+    let top_third_h = mh_box.div_ceil(3);
+    let margin = ((config::TRIM_MARGIN_SHARE * mw_box as f64).round() as u32)
+        .max(config::TRIM_MARGIN_MIN_PX);
+    let side = top_third_h.max(mw_box + margin);
+
+    // Centre the square horizontally on the mask box; it starts at the mask box's top.
+    let cx = mx + mw_box / 2;
+    let x = cx.saturating_sub(side / 2).min(pw - 1);
+    Some(Rect { x, y: my, w: side.min(pw - x), h: side.min(ph - my) })
+}
+
+/// The face rules, on every face YuNet found: its philtrum line (rows), or `None` when it has no
+/// valid line, in a picture `picture_h` rows tall. One face: its line. Two or more: their mean when
+/// every face has a line and the highest and the lowest lie within `HEADCUT_SAME_HEIGHT_TOLERANCE`
+/// of the picture's height, else no cut. Zero: no cut.
+fn face_cut(faces: &[Option<u32>], picture_h: u32) -> Option<u32> {
+    match faces {
+        // Zero faces: no cut for now; the heuristic of #38 comes in here.
+        [] => None,
+        [one] => *one,
+        _ => {
+            let lines = faces.iter().copied().collect::<Option<Vec<u32>>>()?;
+            let (lo, hi) = (*lines.iter().min()?, *lines.iter().max()?);
+            let tolerance = config::HEADCUT_SAME_HEIGHT_TOLERANCE * picture_h as f32;
+            // The cut at the mean of the lines: starting value, user's call.
+            let mean = lines.iter().map(|&y| y as f64).sum::<f64>() / lines.len() as f64;
+            ((hi - lo) as f32 <= tolerance).then(|| mean.round() as u32)
+        }
+    }
 }
 
 /// One YuNet detection: score, bbox (in model-input coords), five 2-D landmarks.
@@ -116,11 +232,11 @@ struct Face {
     landmarks: [[f32; 2]; 5],
 }
 
-/// Run YuNet on `section` and return the philtrum y in `section` coords. `None` when the model
-/// returns zero or more than one face (user's rule: never cut then).
-fn detect_philtrum(s: &PhiltrumSession, section: &RgbImage) -> Option<u32> {
+/// Run YuNet on `section` and return one entry per face it finds (over the score cutoff, left by
+/// non-max suppression): the face's philtrum line in `section` rows, or `None` when the line fails
+/// [`philtrum_row`]'s checks. The outer `None`: the model run failed.
+fn detect_philtra(s: &PhiltrumSession, section: &RgbImage) -> Option<Vec<Option<u32>>> {
     let input_side = INPUT_SIZE;
-    let (sw, sh) = section.dimensions();
 
     // YuNet takes BGR 0..255 with no normalisation: write straight into CHW, channels swapped.
     let resized = imageops::resize(section, input_side, input_side, imageops::FilterType::Triangle);
@@ -190,36 +306,26 @@ fn detect_philtrum(s: &PhiltrumSession, section: &RgbImage) -> Option<u32> {
         }
     }
 
-    let faces = nms(faces, NMS_IOU);
-    if faces.len() != 1 {
-        return None;
-    }
-    let f = &faces[0];
+    let sh = section.height();
+    Some(nms(faces, NMS_IOU).iter().map(|f| philtrum_row(f, sh)).collect())
+}
 
-    // Philtrum y = midpoint of nose-y and average mouth-corner-y, which bracket it.
+/// `f`'s philtrum line in a section `sh` rows tall: midway between the nose and the mean of the two
+/// mouth corners, which bracket it. `None` when it lies outside the face's box, or on the section's
+/// first or last row (a cut there removes nothing, or leaves one row).
+fn philtrum_row(f: &Face, sh: u32) -> Option<u32> {
     let nose_y = f.landmarks[KP_NOSE][1];
     let mouth_y = (f.landmarks[KP_MOUTH_RIGHT][1] + f.landmarks[KP_MOUTH_LEFT][1]) * 0.5;
     let philtrum_y_model = (nose_y + mouth_y) * 0.5;
-
-    // Guard: the philtrum must sit inside the face bbox.
     if philtrum_y_model < f.bbox[1] || philtrum_y_model > f.bbox[3] {
         return None;
     }
 
-    // Translate back from model-input (input_side tall) to section coords (sh tall).
-    let philtrum_y_section = philtrum_y_model * sh as f32 / input_side as f32;
-    let y = philtrum_y_section
+    // Translate back from model-input (`INPUT_SIZE` tall) to section rows (`sh` tall).
+    let y = (philtrum_y_model * sh as f32 / INPUT_SIZE as f32)
         .round()
         .clamp(0.0, sh.saturating_sub(1) as f32) as u32;
-
-    // Degenerate cases: cutting at 0 removes nothing, cutting at sh-1 leaves a 1-row strip. Treat
-    // both as "no useful cut" and return None, matching the "zero or multiple philtra" rule.
-    if y == 0 || y >= sh.saturating_sub(1) {
-        return None;
-    }
-    let _ = sw; // sw unused for the y cut; the x translation is identity (section × 1).
-
-    Some(y)
+    (y != 0 && y < sh.saturating_sub(1)).then_some(y)
 }
 
 /// Grab a named output as a flat `f32` slice. Returns `None` if the output is missing or not an
@@ -278,38 +384,158 @@ fn iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
     }
 }
 
-/// Remove all rows above `y`. The returned image keeps rows `[y .. section.height())`, same width.
-fn cut_head(section: &RgbImage, y: u32) -> RgbImage {
-    let (w, h) = section.dimensions();
-    let y = y.min(h.saturating_sub(1));
-    let keep_h = h - y;
-    imageops::crop_imm(section, 0, y, w, keep_h).to_image()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Rgb;
+    use crate::core::shot_classifier::plan::SquarePlan;
+    use crate::core::shot_classifier::route::R1Job;
+    use crate::core::shot_classifier::{crop_plan, shotcode};
+    use std::cell::RefCell;
 
-    #[test]
-    fn cut_head_keeps_rows_from_y_down() {
-        let mut img = RgbImage::new(4, 10);
-        for y in 0..10 {
-            for x in 0..4 {
-                img.put_pixel(x, y, Rgb([y as u8, y as u8, y as u8]));
-            }
+    /// A verdict from its EIX string (Top Right Bottom Left).
+    fn verdict(eix: &str) -> ShotClassification {
+        ShotClassification {
+            touches_edges: Edge::ALL.into_iter().zip(eix.chars()).filter(|(_, c)| *c == '1').map(|(e, _)| e).collect(),
+            ..ShotClassification::default()
         }
-        let cut = cut_head(&img, 3);
-        assert_eq!(cut.dimensions(), (4, 7));
-        assert_eq!(cut.get_pixel(0, 0), &Rgb([3, 3, 3]));
-        assert_eq!(cut.get_pixel(0, 6), &Rgb([9, 9, 9]));
+    }
+
+    fn r1() -> Route {
+        Route::CenterAndStretch(R1Job::Stretch(SquarePlan { side: 1, x: 0, y: 0 }))
+    }
+
+    fn r2() -> Route {
+        Route::CropSquare(crop_plan::from_mask(&RgbImage::new(1, 1)))
+    }
+
+    /// The cascade with a fake router: the EIX strings in `routes` go to their route, every other
+    /// one to R3. Gives the winner's EIX and every EIX the router was asked about, in order.
+    fn cascade(before: &str, judged: &str, routes: &[(&str, Route)]) -> (Option<String>, Vec<String>) {
+        let asked = RefCell::new(Vec::new());
+        let won = cut_verdict(&verdict(before), &verdict(judged), |v| {
+            let eix = shotcode::eix_bits(&v.touches_edges);
+            asked.borrow_mut().push(eix.clone());
+            routes.iter().find(|(e, _)| *e == eix).map_or(Route::Fallback, |(_, r)| *r)
+        });
+        (won.map(|v| shotcode::eix_bits(&v.touches_edges)), asked.into_inner())
+    }
+
+    /// The gate refuses no verdict any more. R1 or R2 keeps the cut and R3 never does; with Left
+    /// and Right touched before the cut (`x1x1`), only R2 does.
+    #[test]
+    fn the_headcut_gate_refuses_no_verdict() {
+        for before in ["0000", "1000", "0001", "0100", "1100", "0010", "1010"] {
+            let v = verdict(before);
+            assert!(keeps_cut(&v, &r1()), "{before}");
+            assert!(keeps_cut(&v, &r2()), "{before}");
+            assert!(!keeps_cut(&v, &Route::Fallback), "{before}");
+        }
+        for before in ["0101", "1101", "0111", "1111"] {
+            let v = verdict(before);
+            assert!(keeps_cut(&v, &r2()), "{before}");
+            assert!(!keeps_cut(&v, &r1()), "{before}");
+            assert!(!keeps_cut(&v, &Route::Fallback), "{before}");
+        }
     }
 
     #[test]
-    fn cut_head_at_bottom_leaves_one_row() {
-        let img = RgbImage::from_pixel(2, 5, Rgb([7, 7, 7]));
-        let cut = cut_head(&img, 4);
-        assert_eq!(cut.dimensions(), (2, 1));
+    fn the_square_frame_keeps_every_row_below_the_cut() {
+        // 1000x2000 with 1500 rows kept: 1000x1500, no side crop.
+        assert_eq!(square_frame(1000, 2000, 500), Rect { x: 0, y: 500, w: 1000, h: 1500 });
+        // 1000x1500 cut at y=600: 900 rows kept, 50 px off the left and 50 off the right: 900x900.
+        assert_eq!(square_frame(1000, 1500, 600), Rect { x: 50, y: 600, w: 900, h: 900 });
+        // Exactly as tall as wide: no side crop.
+        assert_eq!(square_frame(1000, 1600, 600), Rect { x: 0, y: 600, w: 1000, h: 1000 });
+    }
+
+    #[test]
+    fn the_cascade_tries_11x1_then_1xxx_then_1x1x() {
+        let all = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Judged 0000: 11x1 is 1101, 1xxx is 1000, 1x1x is 1010.
+        assert_eq!(cascade("0000", "0000", &[("1010", r1())]), (Some("1010".into()), all(&["1101", "1000", "1010"])));
+        // The first that routes to R1 or R2 wins; the rest are not tried.
+        let first_wins = cascade("0000", "0000", &[("1000", r2()), ("1010", r1())]);
+        assert_eq!(first_wins, (Some("1000".into()), all(&["1101", "1000"])));
+        assert_eq!(cascade("0000", "0000", &[("1101", r1())]), (Some("1101".into()), all(&["1101"])));
+        // `x` is as judged: judged 0010 makes 11x1 into 1111, 1xxx into 1010.
+        assert_eq!(cascade("0000", "0010", &[]), (None, all(&["1111", "1010", "1010"])));
+        // Nothing routes to R1 or R2: no cut.
+        assert_eq!(cascade("0000", "0000", &[]).0, None);
+    }
+
+    #[test]
+    fn with_left_and_right_touched_only_r2_keeps_the_cut() {
+        // 0101 before the cut: 11x1 (1101) goes to R1 and counts like R3; 1xxx (1000) goes to R2 and wins.
+        assert_eq!(cascade("0101", "0000", &[("1101", r1()), ("1000", r2())]).0, Some("1000".into()));
+        // R1 for all three: no cut.
+        assert_eq!(cascade("0101", "0000", &[("1101", r1()), ("1000", r1()), ("1010", r1())]).0, None);
+        // Only Left touched before the cut: the same R1 wins at once.
+        assert_eq!(cascade("0001", "0000", &[("1101", r1()), ("1000", r2())]).0, Some("1101".into()));
+    }
+
+    #[test]
+    fn faces_are_cut_only_at_one_height() {
+        let h = 1000;
+        let tolerance = (config::HEADCUT_SAME_HEIGHT_TOLERANCE * h as f32) as u32;
+        let half = tolerance / 2;
+        // Zero faces: no cut.
+        assert_eq!(face_cut(&[], h), None);
+        // One face: its own line.
+        assert_eq!(face_cut(&[Some(420)], h), Some(420));
+        // Two at the same height: cut at their mean.
+        assert_eq!(face_cut(&[Some(400 - half), Some(400 + half)], h), Some(400));
+        // Two at different heights: no cut.
+        assert_eq!(face_cut(&[Some(400), Some(400 + tolerance + 1)], h), None);
+        // Nine at different heights (44): no cut.
+        let nine: Vec<Option<u32>> = (0..9).map(|i| Some(100 + i * (tolerance + 10))).collect();
+        assert_eq!(face_cut(&nine, h), None);
+    }
+
+    /// A face with its box from `top` to `bottom` (model-input rows), nose at 100 and mouth at 120:
+    /// its philtrum line is 110.
+    fn face(top: f32, bottom: f32) -> Face {
+        let mut landmarks = [[0.0; 2]; 5];
+        landmarks[KP_NOSE][1] = 100.0;
+        landmarks[KP_MOUTH_RIGHT][1] = 120.0;
+        landmarks[KP_MOUTH_LEFT][1] = 120.0;
+        Face { score: 0.9, bbox: [0.0, top, 50.0, bottom], landmarks }
+    }
+
+    /// A face whose line fails its check has no line: alone it gives no cut (as before), and next to
+    /// a face with a line it stops the cut too.
+    #[test]
+    fn two_faces_with_one_failing_its_check_get_no_cut() {
+        // A section as tall as the model input, so model rows are section rows.
+        let good = philtrum_row(&face(50.0, 150.0), INPUT_SIZE);
+        // Its line, 110, lies below its box: the check fails.
+        let bad = philtrum_row(&face(50.0, 100.0), INPUT_SIZE);
+        assert_eq!((good, bad), (Some(110), None));
+        assert_eq!(face_cut(&[good], 1000), Some(110));
+        assert_eq!(face_cut(&[bad], 1000), None);
+        assert_eq!(face_cut(&[good, bad], 1000), None);
+    }
+
+    /// On the box inside bars, the rows the cut keeps must reach 75% of the mask box's width.
+    #[test]
+    fn inside_bars_the_cut_needs_room_below_it() {
+        // 46: content 1024x649 at y=187, cut at y=487 (300 in the box), mask 786 wide: 349 rows
+        // kept, 590 needed.
+        assert!(!bars_room(649, 487 - 187, 786));
+        // A deeper picture: 907 rows, cut at 409, so 498 kept; mask 571 wide, 428 needed.
+        assert!(bars_room(907, 409, 571));
+        // Exactly 75% of the mask width is enough.
+        assert!(bars_room(600, 0, 800));
+        assert!(!bars_room(599, 0, 800));
+    }
+
+    #[test]
+    fn the_section_sits_at_the_top_of_the_mask_box() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        // Box 400x600: side = max(600 / 3, 400 + 40 margin) = 440, centred on the box, at its top.
+        assert_eq!(section((1000, 800), r(300, 100, 400, 600)), Some(r(280, 100, 440, 440)));
+        // Near the right and bottom edges it is clamped to the picture: side 165, 157 wide, 100 tall.
+        assert_eq!(section((1000, 800), r(850, 700, 150, 100)), Some(r(843, 700, 157, 100)));
+        assert_eq!(section((1000, 800), r(0, 0, 0, 0)), None);
     }
 
     #[test]

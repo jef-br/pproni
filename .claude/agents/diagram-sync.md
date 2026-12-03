@@ -3,6 +3,7 @@ name: diagram-sync
 description: Keeps docs/diagrams/JBA2B.drawio.svg in sync with the code. Use after a module, struct, enum, or public fn/method is added, renamed, or removed in Pproni's Rust source (e.g. extend.rs, the area-4 inpaint, the per-edge detector) — patch the matching diagram node in the same commit.
 tools: Read, Edit, Write, Bash, Glob, Grep
 model: sonnet
+effort: medium
 ---
 
 You keep the one remaining diagram, `docs/diagrams/JBA2B.drawio.svg`, matching

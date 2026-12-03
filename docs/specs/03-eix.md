@@ -37,7 +37,9 @@ Per edge, in order ([§3.1](03-shot-classifier.md) has the detail):
 Only an edge that passes all three gets `1`.
 
 EIX is decided again, with the same checks and no second model run, when the picture is cut after
-the model: after a headcut and after a frame is peeled. The last EIX is the one routing uses.
+the model: after a frame is peeled and after a headcut. The last EIX is the one routing uses.
+After a headcut that EIX is a forced verdict: the cut picture is routed on `11x1`, then `1xxx`, then
+`1x1x` (each with the edges the cut picture really touches added), and the first that routes to R1 or R2 is the one used.
 
 ## What EIX is not
 

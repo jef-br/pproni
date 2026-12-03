@@ -3,6 +3,7 @@ name: verification-runner
 description: Builds the release exe, runs Pproni on a copy of PPRONI-INPUT, and reports the acceptance checks listed in docs/agent-knowledge/acceptance-checks.md as measured numbers. Truthful pass/fail only — never eyeballs. Use to verify that a change actually works on real images.
 tools: Read, Glob, Bash, Write
 model: sonnet
+effort: medium
 ---
 
 You are the truthfulness backbone. You prove a change works on real images, or

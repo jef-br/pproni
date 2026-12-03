@@ -238,6 +238,7 @@ mod tests {
     use crate::core::shot_classifier::plan::{Pins, SquarePlan};
     use crate::core::shot_classifier::route::{decide, send, subject_into};
     use crate::core::shot_classifier::{geometry::Rect, Mask, ShotClassification};
+    use crate::core::trace;
     use image::Rgb;
 
     /// A `w x h` image: uniform background, with `subject` painted a different colour.
@@ -257,7 +258,7 @@ mod tests {
         let prep = Prepared { original: img.clone(), working: img.clone(), model_input: img.clone(), crop: Rect { x: 0, y: 0, w: img.width(), h: img.height() }, trims: Trims::NONE, framing: Framing::Free, letterbox: None };
         let class = ShotClassification::default();
         let shot = Shot { class: &class, mask, bgc: None };
-        send(&prep, Some(shot), &decide(&prep, Some(shot)).route)
+        send(&prep, Some(shot), &decide(&prep, Some(shot)).route, &mut trace::Session::inert())
     }
 
     /// Build the square for `img` straight through `compose`, growing the silhouette by only 2 px so
@@ -468,7 +469,7 @@ mod tests {
         };
         let class = ShotClassification::default();
         let shot = Shot { class: &class, mask: &mask, bgc: None };
-        let out = send(&prep, Some(shot), &decide(&prep, Some(shot)).route);
+        let out = send(&prep, Some(shot), &decide(&prep, Some(shot)).route, &mut trace::Session::inert());
 
         // The route output is exactly the reframe of the trimmed interior — proof it took the
         // textured-scene reframe, not R1's stretch, whichever reframe priority won.

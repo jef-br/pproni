@@ -10,13 +10,13 @@ use crate::core::shot_classifier::crop_plan::{R2How, R2Plan};
 use crate::core::trace;
 use image::{Rgb, RgbImage};
 
-pub fn apply(prep: &Prepared, plan: &R2Plan) -> RgbImage {
-    log(plan);
+pub fn apply(prep: &Prepared, plan: &R2Plan, trace: &mut trace::Session) -> RgbImage {
+    log(plan, trace);
     cut(&prep.original, plan)
 }
 
 /// One stage-90 line: what the saliency gave and which case of ticket #28 the square came from.
-fn log(plan: &R2Plan) {
+fn log(plan: &R2Plan, trace: &mut trace::Session) {
     let p = plan.square;
     let how = match plan.how {
         R2How::FromMask => "mask and EIX frame the subject: the largest square, centred".to_owned(),
@@ -28,7 +28,7 @@ fn log(plan: &R2Plan) {
         ),
     };
     let (msr, cog) = (plan.msr, plan.cog);
-    trace::record(move |r| r.note.push(format!("R2: MSR {msr:?} CoG {cog:?} → square [x:{}, y:{}, side:{}]: {how}", p.x, p.y, p.side)));
+    trace.record(move |r| r.note.push(format!("R2: MSR {msr:?} CoG {cog:?} → square [x:{}, y:{}, side:{}]: {how}", p.x, p.y, p.side)));
 }
 
 /// Cut `plan`'s square from `src`, stretching the background bands into any overhang.

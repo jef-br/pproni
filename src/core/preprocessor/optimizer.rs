@@ -12,6 +12,7 @@ use super::super::config::{
     TRIM_MIN_KEEP, TRIM_OUTLIER_FLOOR, TRIM_OUTLIER_K, TRIM_RECHECK_TOLERANCE_PX, TRIM_SAMPLES_PER_EDGE,
 };
 use super::super::shot_classifier::geometry::Rect;
+use super::super::trace;
 use image::{Rgb, RgbImage};
 
 /// `lo` is the highest value that keeps at most this percentage of the pixels at or below it.
@@ -118,8 +119,8 @@ pub struct Optimised {
 }
 
 /// Prepare `img` for the segmentation model: colour balance, then trim 1's crop only.
-pub fn optimize(img: &RgbImage) -> Result<(RgbImage, Rect), String> {
-    let both = optimize_both(img)?;
+pub fn optimize(img: &RgbImage, trace: &mut trace::Session) -> Result<(RgbImage, Rect), String> {
+    let both = optimize_both(img, trace)?;
     Ok((both.model_input, both.crop))
 }
 
@@ -127,8 +128,8 @@ pub fn optimize(img: &RgbImage) -> Result<(RgbImage, Rect), String> {
 /// ([`product_box`]), then trim 2, the control ([`recheck_box`]). The model is shown trim 1's box
 /// backed off ([`square_crop`]); both boxes go on to `core::framing`. `Err` when nothing but
 /// backdrop is left: not processed. See docs/architecture/modules/core-preprocessor-optimizer.md.
-pub fn optimize_both(img: &RgbImage) -> Result<Optimised, String> {
-    let balanced = colour_balance(img);
+pub fn optimize_both(img: &RgbImage, trace: &mut trace::Session) -> Result<Optimised, String> {
+    let balanced = colour_balance(img, trace);
     let balanced = balanced.as_ref().unwrap_or(img);
 
     let first = product_box(balanced).ok_or("nothing but backdrop: no product to find")?;
@@ -136,17 +137,17 @@ pub fn optimize_both(img: &RgbImage) -> Result<Optimised, String> {
     let crop = square_crop(first, balanced.width(), balanced.height());
     let model_input = image::imageops::crop_imm(balanced, crop.x, crop.y, crop.w, crop.h).to_image();
 
-    super::super::trace::record(|r| {
+    trace.record(|r| {
         r.crop = Some(crop);
         r.second_layer = Some(second.is_some());
     });
-    super::super::trace::image(
-        super::super::trace::stage::TRIM,
+    trace.image(
+        trace::stage::TRIM,
         || {
             let mut view = balanced.clone();
             let thick = (balanced.width().max(balanced.height()) / 400).max(2);
             let draw = |view: &mut RgbImage, r: Rect, c: [u8; 3]| {
-                super::super::trace::outline(view, r.x as i64, r.y as i64, r.w, r.h, c, thick)
+                trace::outline(view, r.x as i64, r.y as i64, r.w, r.h, c, thick)
             };
             draw(&mut view, first, [0, 255, 255]);
             if let Some(s) = second {
@@ -540,10 +541,10 @@ fn span(start: u32, len: u32, side: u32, axis: u32) -> (u32, u32) {
 ///
 /// `None` when there is nothing to change (no range, e.g. all black, or an identity table): use
 /// `img` itself, no copy is made.
-fn colour_balance(img: &RgbImage) -> Option<RgbImage> {
+fn colour_balance(img: &RgbImage, trace: &mut trace::Session) -> Option<RgbImage> {
     let (lo, hi) = shared_range(img)?;
     let g = gamma(lo, hi);
-    super::super::trace::record(|r| r.levels = Some((lo, g, hi)));
+    trace.record(|r| r.levels = Some((lo, g, hi)));
     let table = build_table(lo, hi, g);
     if table.iter().enumerate().all(|(x, &y)| y as usize == x) {
         return None;
@@ -664,7 +665,7 @@ mod tests {
 
         // The model is shown trim 1's box (the 120 px inside of the frame, backed off); trim 2's box
         // (the product) is handed on as information.
-        let both = optimize_both(&img).unwrap();
+        let both = optimize_both(&img, &mut trace::Session::inert()).unwrap();
         assert_eq!((both.first, both.second), (first, Some(second)));
         assert_eq!(both.crop, square_crop(first, 200, 200));
     }
@@ -737,13 +738,13 @@ mod tests {
         for (i, px) in img.pixels_mut().enumerate() {
             *px = if i % 2 == 0 { Rgb([0, 0, 0]) } else { Rgb([255, 255, 255]) };
         }
-        assert_eq!(colour_balance(&img), None);
+        assert_eq!(colour_balance(&img, &mut trace::Session::inert()), None);
     }
 
     /// An all-black image has no range, so it is used as it is too.
     #[test]
     fn an_all_black_image_is_used_as_it_is() {
-        assert_eq!(colour_balance(&RgbImage::from_pixel(10, 10, Rgb([0, 0, 0]))), None);
+        assert_eq!(colour_balance(&RgbImage::from_pixel(10, 10, Rgb([0, 0, 0])), &mut trace::Session::inert()), None);
     }
 
     /// Every pixel comes out as the table says, and all three channels read the same table, so a grey
@@ -755,7 +756,7 @@ mod tests {
             let x = (50 + (i % 150)) as u8; // 50..199, spread so lo and hi sit well inside
             *px = Rgb([x, x, x]);
         }
-        let out = colour_balance(&img).expect("this image changes");
+        let out = colour_balance(&img, &mut trace::Session::inert()).expect("this image changes");
         let (lo, hi) = shared_range(&img).unwrap();
         let table = build_table(lo, hi, gamma(lo, hi));
         for (a, b) in img.pixels().zip(out.pixels()) {
@@ -826,7 +827,7 @@ mod tests {
         assert_eq!(shared_range(&img), Some((0, 200)));
         // Gamma 0.725. Red 200 comes out 255, the zeros stay 0.
         assert!((gamma(0, 200) - 0.725).abs() < 1e-3);
-        let out = colour_balance(&img).expect("this image changes");
+        let out = colour_balance(&img, &mut trace::Session::inert()).expect("this image changes");
         assert_eq!(*out.get_pixel(5, 5), Rgb([255, 0, 0]));
 
         // Red spreading over 100-200 instead: green and blue are flat at 0. The flat channels vote
@@ -1039,7 +1040,7 @@ mod tests {
     fn optimize_crops_to_the_product_plus_margin() {
         let mut img = RgbImage::from_pixel(200, 100, BACKDROP);
         paint(&mut img, rect(70, 30, 60, 40), PRODUCT);
-        let (cropped, crop) = optimize(&img).expect("a product");
+        let (cropped, crop) = optimize(&img, &mut trace::Session::inert()).expect("a product");
         // Product 60 x 40 -> side 60, margin 10, square 80, centred on (100, 50), slid down into the frame.
         assert_eq!(crop, rect(60, 10, 80, 80));
         assert_eq!(cropped.dimensions(), (80, 80));

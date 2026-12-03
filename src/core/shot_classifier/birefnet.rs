@@ -211,7 +211,7 @@ fn logit(p: f32) -> f32 {
 }
 
 impl SegmentationModel for BiRefNetModel {
-    fn segment(&self, image: &RgbImage) -> Result<Vec<Instance>, String> {
+    fn segment(&self, image: &RgbImage, trace: &mut trace::Session) -> Result<Vec<Instance>, String> {
         let (in_w, in_h) = self.input_size()?;
 
         // Plain resize (BiRefNet's own preprocessing), then ImageNet normalization.
@@ -223,7 +223,7 @@ impl SegmentationModel for BiRefNetModel {
                 chw[c * plane + i] = (px[c] as f32 / 255.0 - IMAGENET_MEAN[c]) / IMAGENET_STD[c];
             }
         }
-        trace::image(self.trace_base + 1, || trace::stretched_chw(&chw, in_w, in_h));
+        trace.image(self.trace_base + 1, || trace::stretched_chw(&chw, in_w, in_h));
         let input = Tensor::from_array(([1usize, 3, in_h as usize, in_w as usize], chw))
             .map_err(|e| format!("build input tensor: {e}"))?;
 
@@ -253,7 +253,7 @@ impl SegmentationModel for BiRefNetModel {
 
         // Threshold, then nearest-neighbour back to working size: downstream wants a binary mask,
         // not a soft alpha. Threshold (in logit space) and column map are computed once.
-        trace::image(self.trace_base + 2, || trace::stretched_gray(logit_data, in_w, in_h));
+        trace.image(self.trace_base + 2, || trace::stretched_gray(logit_data, in_w, in_h));
         let (out_w, out_h) = (image.width(), image.height());
         let threshold = logit(self.config.mask_threshold);
         let x_map: Vec<usize> = (0..out_w)
@@ -276,7 +276,7 @@ impl SegmentationModel for BiRefNetModel {
             }
         }
         let mask = Mask { width: out_w, height: out_h, data };
-        trace::image(self.trace_base + 5, || trace::mask_image(&mask));
+        trace.image(self.trace_base + 5, || trace::mask_image(&mask));
 
         // Full-image bbox: the gate/refine pipeline only reads the mask near the border.
         let bbox = Rect::from_bounds(0, 0, out_w.saturating_sub(1), out_h.saturating_sub(1));
