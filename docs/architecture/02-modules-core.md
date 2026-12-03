@@ -5,7 +5,7 @@
 | Module | Surface |
 |---|---|
 | `core` | `process_file(input, output, backup, options) -> Result<(), String>`, `preflight()`, `backend()` |
-| `core::config` | `JPEG_QUALITY`, `PERMIT_HEADCUTS`, `WORKING_SIZE`, `GATE_MARGIN_PX`, `REFINE_NARROW_BAND_PX`, `REFINE_SAFETY_PX`, `REFINE_CONTEXT_PX`, the model paths (`birefnet_model_path!`, `yunet_model_path!`); every other tuning value: [core-config](modules/core-config.md) |
+| `core::config` | `JPEG_QUALITY`, `WORKING_SIZE`, `GATE_MARGIN_PX`, `REFINE_NARROW_BAND_PX`, `REFINE_SAFETY_PX`, `REFINE_CONTEXT_PX`, the model paths (`birefnet_model_path!`, `yunet_model_path!`); every other tuning value: [core-config](modules/core-config.md) |
 | `core::options` | `Options` (`enable_headcuts`), built once per run |
 | `core::runtime` | `onnxruntime_dylib()`: unpacks the embedded ONNX Runtime |
 | `core::trace` | `begin`, `image`, `note`, `active`, `debug_enabled`: the debug trace, on only with the `PPRONI_DEBUG_TAGS` marker |

@@ -3,9 +3,6 @@
 /// JPEG quality for the saved output.
 pub const JPEG_QUALITY: u8 = 95;
 
-/// Gates the headcut question: false runs Pproni without headcuts. Set true while developing.
-pub const PERMIT_HEADCUTS:bool = false;
-
 // ---- Embedded models --------------------------------------------------------------------------
 // Where each ONNX model sits, relative to the repo root. A new model gets its path here too.
 // These are macros, not `const`s: `include_bytes!` only takes a string literal, and a `const` is

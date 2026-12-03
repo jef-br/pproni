@@ -41,6 +41,7 @@ If `PPRONI_DEBUG_TAGS` is not next to the exe that step 4 will run, create it (e
 * Clear `PPRONI-OUTPUT` (all files in it) before the run. This is the only deletion allowed.
 * Never delete, move or overwrite anything in `PPRONI-INPUT` or `PPRONI-BACKUP`. Only add
   files to `PPRONI-INPUT`, and skip a filename already there.
-* Run `pproni.exe <PPRONI-INPUT> <PPRONI-OUTPUT> <PPRONI-BACKUP>` (all three on the
-  Desktop, under `%USERPROFILE%`). The exe itself moves inputs into the backup folder.
+* Run `pproni.exe <PPRONI-INPUT> <PPRONI-OUTPUT> <PPRONI-BACKUP> --enable-headcuts` (all three
+  folders on the Desktop, under `%USERPROFILE%`). `--enable-headcuts` answers the headcut
+  question yes. The exe itself moves inputs into the backup folder.
 * Report: image count, run time, any failures. Do not judge the results unless asked.

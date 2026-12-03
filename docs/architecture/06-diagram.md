@@ -33,8 +33,7 @@ lines stay short and run in the gap between the two columns; arrows are kept off
 What each container now says:
 
 - **App** — launch, `core::preflight` (unpack the embedded runtime, build the BiRefNet and headcut
-  sessions, abort on failure), the desktop folder bootstrap, the headcut question (only when
-  `PERMIT_HEADCUTS` is on), the `progress` and `i18n` files and `batch::run`'s rayon fan-out with its one level of subfolder
+  sessions, abort on failure), the desktop folder bootstrap, the headcut question, the `progress` and `i18n` files and `batch::run`'s rayon fan-out with its one level of subfolder
   recursion mirrored into `PPRONI-OUTPUT` and `PPRONI-BACKUP`.
 - **Core** — `core::process_file`'s order (prepare, classify, headcut, framing, colours, route,
   export), the headcut step, `core::framing`, `core::options` and `core::trace`.
