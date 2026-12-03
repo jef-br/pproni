@@ -7,7 +7,7 @@
 | `app` | `run_default()` | the no-argument entry; Windows: `shell::run`, other hosts: usage line |
 | `app::batch` | `run(input, output, backup, footer, lang, options) -> Summary`, `Summary` | rayon fan-out, one level of subfolder recursion; drives `progress` |
 | `app::progress` | `Progress`, `new(total, footer, lang)`, `tick`, `dimmed_empty_bar` | in-place unicode bar, always 50 cells with the `NN%` drawn over them; throttled ~15 Hz via non-blocking `try_lock`; self-disables when stdout is not a TTY |
-| `app::shell` | `run()` | Windows double-click flow: desktop `PPRONI-INPUT` → `PPRONI-OUTPUT`, originals → `PPRONI-BACKUP`. Draws the three screens; a fourth, the dimmed headcut question, only when `config::PERMIT_HEADCUTS` is on |
+| `app::shell` | `run()` | Windows double-click flow: desktop `PPRONI-INPUT` → `PPRONI-OUTPUT`, originals → `PPRONI-BACKUP`. Draws the three screens. On this branch the headcut question is not shown: it is answered yes |
 | `app::header` | `print(dim)` | Windows-only; same banner (block logo + name + tagline) on every screen, dimmed behind the headcut question |
 | `app::theme` | `WIDTH`, `INDENT`, the palette, `rule`, `callout`, `question_callout`, `answer_column`, `slug` | 24-bit ANSI matching the design hex; owns the frame every screen is drawn in |
 | `app::console` | `init`, `clear`, `ui_language`, `folder_url`, `pause`, `ask_yes_no` | Windows-only; ANSI, OSC-8 links, UI language |

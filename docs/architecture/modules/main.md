@@ -15,4 +15,4 @@ Starts the `app` modules: [2. Modules: `app`](../02-modules-app.md)
 * **`<input_dir> <output_dir> [backup_dir]`:** a plain batch, for development and testing only.
   Without the third argument the backup folder is `PPRONI-BACKUP` beside the output folder.
 * **`--enable-headcuts`**, anywhere in the arguments, turns headcutting on for a batch run. The
-  desktop flow ignores it; it asks instead, and for now only when `PERMIT_HEADCUTS` is true.
+  desktop flow ignores it; on this branch it turns headcutting on without asking.

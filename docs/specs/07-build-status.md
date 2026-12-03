@@ -18,5 +18,5 @@
 | Save JPEG + ICC | `BUILT` |
 | Single hardened exe, no install | `BUILT` — models + runtime embedded; see [architecture §5](../architecture/05-single-exe.md) |
 | Headcuts | `ONGOING` |
-| · via YuNet (heads with a detectable face) | `BUILT` — switched off for now (`PERMIT_HEADCUTS = false`) until the feature is complete |
+| · via YuNet (heads with a detectable face) | `BUILT` — on for every image on this branch (the headcut question is answered yes) |
 | · without YuNet, by heuristics (heads with no clear face) | `BACKLOG` — not started. Signals so far: skin colour inside the image; the box has an aspect ratio a human could also have; the top edge is not touched (EIX); images with similar filenames had a headcut. More signals may be needed |

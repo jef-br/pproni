@@ -3,7 +3,7 @@
 /// JPEG quality for the saved output.
 pub const JPEG_QUALITY: u8 = 95;
 
-/// Gates the headcut question: false runs Pproni without headcuts. Set true while developing.
+/// Not read on branch pproni-basic-headcuts: the desktop flow answers the headcut question yes.
 pub const PERMIT_HEADCUTS:bool = false;
 
 // ---- Embedded models --------------------------------------------------------------------------
