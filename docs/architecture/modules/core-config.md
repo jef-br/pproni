@@ -19,8 +19,12 @@ Each constant's unit and owner stay at the constant in `src/core/config.rs`. Whe
 * Edge detector (`T_*`): [core::preprocessor::optimizer](core-preprocessor-optimizer.md) and [core::framing](core-framing.md).
 * Headcut on a bars image (`HEADCUT_BARS_MAX_SHORTFALL`, used by `bars_room` in `maria_antonieta`):
   [2026-10-30: headcut on a bars image](../../work-state/2026-10-30-headcut-on-bars-image.md).
-* Headcut with two or more faces (`HEADCUT_SAME_HEIGHT_TOLERANCE`, used by `cut_line`): how much of the
-  picture's height the highest and lowest philtrum lines may differ by and still count as one height.
-  [2026-12-03: the headcut epic plan](../../work-state/2026-12-03-headcut-epic-plan.md).
+* Headcut with two or more faces (`HEADCUT_SAME_HEIGHT_TOLERANCE`, used by `face_cut` in `maria_antonieta`): how much of the
+  picture's height the highest and lowest philtrum lines may differ by and still count as one height. It is zero: every line on the same row.
+  [2026-12-04: the user's answers](../../work-state/2026-12-04-headcut-answers.md).
+* Grouping a batch (`SHOT_WORDS`, `CODE_MAX_LETTERS`, `SHOT_NUMBER_MAX_DIGITS`, `NOISE_SHARE`, `NOISE_FLOOR_FILES`, used by `app::groups`)
+  and the group size cap (`GROUP_MAX_MEMBERS`): [app](app.md) and
+  [2026-12-04: the user's answers](../../work-state/2026-12-04-headcut-answers.md).
+* The no-face heuristic (`HEURISTIC_*`, used by `preprocessor::heuristic`): [core::preprocessor::heuristic](core-preprocessor-heuristic.md). Each constant's comment says whether the plan set it or it is a starting value the user decides.
 * Decimals of the `ma:` mark value (`MARK_DECIMALS`, used by `mark_segment` in `save.rs`): [core::exporter](core-exporter.md).
 * Output JPEG quality (`JPEG_QUALITY`): [spec §1](../../specs/01-principles.md).

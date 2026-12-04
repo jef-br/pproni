@@ -38,5 +38,7 @@ The same marker also drives `core::trace`: when it is present, every image write
 trace (`<stem>  -  NN.jpg`, `<stem>  -  log.txt`) into the output image's folder, next to its
 `<stem>_segmask.jpg`. One switch for all debug output, debug and release alike.
 
+The log's headcut block has one more row, `Heuristic`, only for an image where the no-face heuristic ran (zero faces, top edge free): `line at row N` (the bars-room rule may still refuse that line) or `no cut: <check>`. It names the check that refused: `NoPattern`, `Proportions`, `RedVeto` or `LongHair` ([heuristic](modules/core-preprocessor-heuristic.md)). An image where it did not run has no such row.
+
 The renamed export carries the headcut's `ma:` mark, as the clean export does; the segmask and the
 trace pictures never carry it ([core-exporter](modules/core-exporter.md)).

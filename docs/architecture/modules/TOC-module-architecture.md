@@ -7,14 +7,15 @@ Detail moved out of source comments that had no other home in the docs
 
 | Page | Source |
 |---|---|
-| [app.md](app.md) | `src/app/` (progress footer, one write per frame) |
+| [app.md](app.md) | `src/app/` (the group run, the grouping key, the neighbour lookup, progress footer) |
 | [build.md](build.md) | `build.rs` (the app icon) |
-| [core.md](core.md) | `src/core/mod.rs`, `options.rs` (how `Options` travels) |
+| [core.md](core.md) | `src/core/mod.rs` (detect and cut, `Detected`, the headcut step), `options.rs` (how `Options` travels) |
 | [core-config.md](core-config.md) | `src/core/config.rs` (where each group of constants is explained) |
 | [core-exporter.md](core-exporter.md) | `src/core/exporter/` (save then move, resize) |
 | [core-framing.md](core-framing.md) | `src/core/framing.rs` (padding vs backdrop, `border_colour`, `deepen_peel`) |
 | [core-preprocessor.md](core-preprocessor.md) | `src/core/preprocessor/mod.rs` (ICC: sRGB check, tintbox conversion) |
-| [core-preprocessor-maria-antonieta.md](core-preprocessor-maria-antonieta.md) | headcut: YuNet input and outputs, why 320 |
+| [core-preprocessor-heuristic.md](core-preprocessor-heuristic.md) | the no-face headcut: the checks in order, the long-hair stop, the trace row |
+| [core-preprocessor-maria-antonieta.md](core-preprocessor-maria-antonieta.md) | headcut: the rules, the verdict cascade, YuNet input and outputs, why 320 |
 | [core-preprocessor-optimizer.md](core-preprocessor-optimizer.md) | why the colour balance, the trims, the letterbox / bar detector |
 | [core-processor-routes.md](core-processor-routes.md) | `processor/mod.rs`, `routes/mod.rs`, R2 `crop_square`, R3 `fallback` |
 | [core-processor-routes-center-and-stretch.md](core-processor-routes-center-and-stretch.md) | R1: silhouette, the stretch, the flat gate, grazed lines (second test, patch fill), edge gradients, the solid-background look, seam-carve reframe |
@@ -30,6 +31,6 @@ Detail moved out of source comments that had no other home in the docs
 | [core-shot-classifier-segmentation.md](core-shot-classifier-segmentation.md) | why the `Mask` is not pixel-accurate |
 | [core-shot-classifier-shotcode.md](core-shot-classifier-shotcode.md) | the `BG` tag still to come; `mask_too_small` |
 | [core-trace.md](core-trace.md) | stage numbers, colour legends, files per image |
-| [examples.md](examples.md) | `run_dir` outputs, shot-code fields, runtime path |
+| [examples.md](examples.md) | `run_dir` outputs, the heuristic calibration tool, shot-code fields, runtime path |
 | [main.md](main.md) | `src/main.rs` (command line) |
 | [tests.md](tests.md) | what `tests/` covers |

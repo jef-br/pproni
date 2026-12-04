@@ -7,6 +7,7 @@
 //! Downstream sees opaque sRGB pixels only: no alpha channel, no unknown colour space. Why two
 //! resolutions, and the optimiser: see docs/architecture/01-why-two-resolutions.md.
 
+pub mod heuristic;
 pub mod maria_antonieta;
 pub mod optimizer;
 
@@ -103,23 +104,7 @@ pub fn load(path: &Path) -> Result<Decoded, String> {
 ///
 /// `Err` when the optimiser finds nothing but backdrop: the image is not processed.
 pub fn preprocess(decoded: Decoded, options: &Options, trace: &mut trace::Session) -> Result<Prepared, String> {
-    let mut original = flatten_onto_white(&decoded.image);
-    trace.image(trace::stage::ORIGINAL, || original.clone());
-    trace.record(|r| r.full_res = Some(original.dimensions()));
-
-    // Into sRGB before any pixel math. See docs/architecture/modules/core-preprocessor.md.
-    if let Some(icc) = decoded.icc_profile.as_deref() {
-        if is_srgb_profile(icc) {
-            trace.record(|r| r.profile = Some("sRGB".to_owned()));
-        } else {
-            let (converted, done) = convert_to_srgb(original, icc);
-            original = converted;
-            let name = profile_name(icc).unwrap_or_else(|| "?".to_owned());
-            trace.record(|r| r.profile = Some(if done { format!("{name} → sRGB") } else { format!("{name}, not converted") }));
-        }
-    } else {
-        trace.record(|r| r.profile = Some("none, taken as sRGB".to_owned()));
-    }
+    let original = srgb_original(&decoded, trace);
 
     // Bars round a textured scene are found on full resolution, before the mask exists; `original` stays
     // whole. See docs/architecture/modules/core-preprocessor-optimizer.md.
@@ -158,6 +143,36 @@ pub fn preprocess(decoded: Decoded, options: &Options, trace: &mut trace::Sessio
 
     let _ = options; // Preserved for callers; headcutting is driven post-classify in `core::process_file`.
     Ok(Prepared { original, working, model_input, crop, trims, framing: Framing::Free, letterbox })
+}
+
+/// `Prepared::original` of `path` built again, pixel for pixel as [`preprocess`] built it: the same
+/// load, flatten and colour steps, nothing traced. For `core::cut`, which gets the picture back after
+/// `core::detect` dropped it to hold memory down.
+pub fn rebuild_original(path: &Path) -> Result<RgbImage, String> {
+    Ok(srgb_original(&load(path)?, &mut trace::Session::inert()))
+}
+
+/// The full-size picture: `decoded` flattened onto white, then colour-managed into sRGB. The one
+/// place that builds `Prepared::original`; [`rebuild_original`] calls it with an inert trace.
+fn srgb_original(decoded: &Decoded, trace: &mut trace::Session) -> RgbImage {
+    let mut original = flatten_onto_white(&decoded.image);
+    trace.image(trace::stage::ORIGINAL, || original.clone());
+    trace.record(|r| r.full_res = Some(original.dimensions()));
+
+    // Into sRGB before any pixel math. See docs/architecture/modules/core-preprocessor.md.
+    if let Some(icc) = decoded.icc_profile.as_deref() {
+        if is_srgb_profile(icc) {
+            trace.record(|r| r.profile = Some("sRGB".to_owned()));
+        } else {
+            let (converted, done) = convert_to_srgb(original, icc);
+            original = converted;
+            let name = profile_name(icc).unwrap_or_else(|| "?".to_owned());
+            trace.record(|r| r.profile = Some(if done { format!("{name} → sRGB") } else { format!("{name}, not converted") }));
+        }
+    } else {
+        trace.record(|r| r.profile = Some("none, taken as sRGB".to_owned()));
+    }
+    original
 }
 
 // Composite onto white so transparent pixels become white pixels. The alpha channel is not carried

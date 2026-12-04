@@ -19,11 +19,11 @@ surface: [module map](../02-modules-core.md). File names and segmask under the d
 
 ## save.rs
 
-* **The mark is a JPEG comment segment.** `save_jpeg_marked(img, path, quality, mark)` writes the JPEG. With a mark it inserts a comment segment `ma:<v>` right after the first two bytes (SOI, the start-of-image marker). Any JPEG reader skips a comment, so the picture looks the same.
+* **The mark is a JPEG comment segment.** `save_jpeg_marked(img, path, quality, mark)` writes the JPEG. With a mark it inserts a comment segment `ma:<v>` right after the first two bytes (SOI, the start-of-image marker). Any JPEG reader skips a comment, so the picture looks the same. The segment comes before the JFIF header segment; a strict JPEG reader may warn about that order.
 * The decimals of `<v>` come from `MARK_DECIMALS` in `src/core/config.rs`.
 * `save_jpeg_srgb` calls `save_jpeg_marked` with no mark, so it writes no segment.
 * `read_mark(bytes) -> Option<f32>` reads the first `ma:` segment from JPEG bytes. `read_mark_file(path)` does the same for a file.
-* The value is the share of the picture, after framing, that the headcut keeps below the cut. `core::headcut` in `src/core/mod.rs` returns it only when the cut is kept. [Plan](../../work-state/2026-12-03-headcut-epic-plan.md).
+* The value is the share of the picture, after framing, that the headcut keeps below the cut. `core::headcut` in `src/core/mod.rs` returns it (as `kept_share`) only when the cut is kept; `core::cut` passes it to `export`. [Plan](../../work-state/2026-12-03-headcut-epic-plan.md).
 
 ## resize.rs
 

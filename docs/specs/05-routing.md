@@ -12,13 +12,14 @@ Three routes, keyed on the edge-intersection verdict ([EIX](03-eix.md)):
 
 **KO images never reach routing** `BUILT`. A source too small to process is **KO**: a *failure*,
 not a route. It stays untouched in the INPUT folder, as a backdrop-only image does.
-`core::process_file` measures three longest sides, in full-resolution pixels:
+`core::detect` measures three longest sides, in full-resolution pixels, and `core::cut` a fourth when a headcut is kept:
 
 | size | KO when | example |
 |---|---|---|
 | the source image | × (1 + `UPSCALE_MAX`) stays under `MIN_SIZE` | 50 |
 | the trimmed image (trim 1's box) | × (1 + `UPSCALE_MAX`) stays under `MIN_SIZE` | 40 |
 | the mask's box | × (1 + `UPSCALE_MAX`) × (1 + `R1_MARGIN`) stays under `MIN_SIZE` | none in this set |
+| the cut picture (a kept headcut) | × (1 + `UPSCALE_MAX`) stays under `MIN_SIZE`; the whole image fails and stays in INPUT, uncut | none in this set |
 
 * The mask's box counts `R1_MARGIN` because R1 frames the box with that margin.
 * A mask R2 already takes (the first row of the R2 table below) is not measured: it goes to R2.
@@ -88,5 +89,5 @@ subject bleeding off the top and bottom of a shallow frame. Neither vertical sid
 slack has nowhere legal to go, so R1 declines and the image falls to R3.
 
 R3 has no row here. It takes the images whose square does not fit (the impossible case above) and
-frames them safely instead of guessing. It also takes an image whose model run fails (no verdict).
+frames them safely instead of guessing. It also takes an image whose model run fails (no verdict), and a headcut picture whose uncut image goes to R3 when no verdict sends the cut picture to R1 or R2.
 In debug mode the error text is in the image's `log.txt`.

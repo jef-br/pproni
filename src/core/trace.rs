@@ -79,6 +79,8 @@ pub struct Record {
     pub eix: Option<String>,
     pub mask_too_small: Option<bool>,
     pub headcut_on: bool,
+    /// What the no-face heuristic answered, only when it ran: `line at row N` (the bars-room rule may still refuse it) or `no cut: <check>`.
+    pub heuristic: Option<String>,
     /// The model run's error text, only when it really failed.
     pub model_error: Option<String>,
     /// The run ended in an `Err`: the batch leaves this image in INPUT.
@@ -392,6 +394,9 @@ pub fn render(r: &Record) -> String {
     o += &row("    Mask_too_small", flag(r.mask_too_small));
     o += "\n";
     o += &row("    Headcut", if r.headcut_on { "on" } else { "off" }.to_owned());
+    if let Some(h) = &r.heuristic {
+        o += &row("    Heuristic", h.clone());
+    }
     o += "\n";
 
     // 90
@@ -747,6 +752,18 @@ mod tests {
     }
 
     /// 41.4 moves a handle inside a per-image value that crosses threads.
+    #[test]
+    fn the_heuristic_gets_a_row_only_when_it_ran() {
+        let mut rec = sample();
+        assert!(!render(&rec).contains("Heuristic"));
+        rec.heuristic = Some("line at row 130".into());
+        assert!(render(&rec).contains(&format!("{:<27}line at row 130
+", "    Heuristic")), "{}", render(&rec));
+        rec.heuristic = Some("no cut: RedVeto".into());
+        assert!(render(&rec).contains(&format!("{:<27}no cut: RedVeto
+", "    Heuristic")));
+    }
+
     #[test]
     fn the_handle_can_move_between_threads() {
         fn send<T: Send>() {}

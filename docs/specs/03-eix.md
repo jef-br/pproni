@@ -40,6 +40,8 @@ EIX is decided again, with the same checks and no second model run, when the pic
 the model: after a frame is peeled and after a headcut. The last EIX is the one routing uses.
 After a headcut that EIX is a forced verdict: the cut picture is routed on `11x1`, then `1xxx`, then
 `1x1x` (each with the edges the cut picture really touches added), and the first that routes to R1 or R2 is the one used.
+R2 counts only when the cut picture is not taller than wide; R1 does not count for an image with Left and Right touched before the cut.
+When none counts and the uncut picture goes to R3, the cut picture goes to R3 too, tagged with the first verdict.
 
 ## What EIX is not
 

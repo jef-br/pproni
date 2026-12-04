@@ -3,12 +3,13 @@
 [Up: docs home](../TOC-PProni.md)
 
 Read this first. Keep it short. Update it at the end of each work session.
-Last updated: 2026-12-03.
+Last updated: 2026-12-04.
 
 One file per decision or topic. A new decision gets its own dated file, listed at the top of
 "Decided".
 
 ## Decided (newest first)
+* [2026-12-04: the user's answers on the headcut epic (#37 R2, two faces, R3 to R3, too small; #41 group cap)](2026-12-04-headcut-answers.md)
 * [2026-12-03: the headcut epic plan (#34, #37, #38, #39, #41, #42)](2026-12-03-headcut-epic-plan.md)
 * [2026-12-02: R2 crops on the saliency map when there is no usable mask (ticket #28)](2026-12-02-r2-saliency-crop.md)
 * [2026-11-25: DirectML runs with metacommands off (the GPU verdict loss, ticket #29)](2026-11-25-gpu-metacommands-off.md)

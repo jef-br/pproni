@@ -33,13 +33,12 @@ lines stay short and run in the gap between the two columns; arrows are kept off
 What each container now says:
 
 - **App** — launch, `core::preflight` (unpack the embedded runtime, build the BiRefNet and headcut
-  sessions, abort on failure), the desktop folder bootstrap, the headcut question, the `progress` and `i18n` files and `batch::run`'s rayon fan-out with its one level of subfolder
-  recursion mirrored into `PPRONI-OUTPUT` and `PPRONI-BACKUP`.
-- **Core** — `core::process_file`'s order (prepare, classify, framing, headcut, colours, route,
-  export), the headcut step, `core::framing`, `core::options` and `core::trace`.
+  sessions, abort on failure), the desktop folder bootstrap, the headcut question, the `progress` and `i18n` files, `groups` (the grouping key and the groups), `neighbours` (the `ma:` mark lookup, called by nothing yet) and `batch::run`, which fans the groups out in parallel, with its one level of subfolder
+  recursion mirrored into `PPRONI-OUTPUT` and `PPRONI-BACKUP`. `batch::run_group` runs one group on one thread: `core::detect` on every member, then `core::cut`.
+- **Core** — `core::process_file` (`detect` then `cut` for one image), `core::detect` (prepare, KO checks, classify, framing, face line), `core::cut` (the headcut step, colours, route, export), their types `Detected` and the face line's `Face` (`FaceCore`), `core::framing`, `core::options` and `core::trace` (one `Session` per image).
 - **Preprocessor** — decode + EXIF, the unconditional alpha flatten onto white, the sRGB branch
   (an already-sRGB profile is skipped), the optimiser (colour balance, then the trim crop), the
-  letterbox/pillarbox-bar detector, `maria_antonieta` (the headcut face detector) and
+  letterbox/pillarbox-bar detector, `maria_antonieta` (the headcut face detector and rules, with `KeptCut`, the verdict a kept cut is routed on) and
   `Prepared { original, working, model_input, crop, trims, framing, letterbox }`.
 - **Shot Classifier** — segmentation (graphics card or CPU), pass-1 `gate`, pass-2 `refine_edge`, the
   graze test, the `ShotClassification` + `Mask`, and then `route::decide` with `plan_square`: the

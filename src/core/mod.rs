@@ -13,7 +13,7 @@ pub mod trace;
 use options::Options;
 use preprocessor::{maria_antonieta, Framing, Prepared, Trims};
 use shot_classifier::geometry::Rect;
-use shot_classifier::{Instance, Mask, ShotClassification};
+use shot_classifier::{Edge, Instance, Mask, ShotClassification};
 use std::path::Path;
 
 /// Full per-file pipeline.
@@ -23,7 +23,7 @@ pub fn process_file(input: &Path, output: &Path, backup: &Path, options: &Option
         r.filename = input.file_name().map(|n| n.to_string_lossy().into_owned());
         r.headcut_on = options.enable_headcuts;
     });
-    let done = run_file(input, output, backup, options, &mut trace);
+    let done = detect(input, options, &mut trace).and_then(|detected| cut(detected, input, output, backup, &mut trace));
     // An image the batch leaves in INPUT (too small, nothing but backdrop): its unreached stage
     // pictures say so.
     if done.is_err() {
@@ -32,7 +32,35 @@ pub fn process_file(input: &Path, output: &Path, backup: &Path, options: &Option
     done
 }
 
-fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options, trace: &mut trace::Session) -> Result<(), String> {
+/// What [`detect`] found out about one image, everything [`cut`] needs.
+pub struct Detected {
+    /// The picture after framing (bars centred or frame peeled), both resolutions. Its `original` is
+    /// empty: [`detect`] dropped it to hold memory down and [`cut`] builds it again, see `peeled`.
+    pub prep: Prepared,
+    /// The crop (`original` coordinates, of the picture as decoded) the framing peel made of
+    /// `original`; `None` when it did not peel. [`cut`] applies it to the rebuilt picture.
+    pub peeled: Option<Rect>,
+    /// The verdict and mask; `None` = the model run returned an error, so the image goes down R3.
+    pub classified: Option<(ShotClassification, Mask)>,
+    /// The headcut's input; `None` when headcuts are off or there is no verdict.
+    pub face: Option<Face>,
+}
+
+/// The headcut's input, found by [`detect`] on the picture after framing.
+pub struct Face {
+    /// The picture `maria_antonieta` sees, `working` coordinates: the whole picture, or the content
+    /// box (white bars) or the letterbox's keep box on a bars image.
+    pub content: Rect,
+    /// The image has bars.
+    pub bars: bool,
+    /// The cut line, a row of `content`; `None` for no cut.
+    pub cut_y: Option<u32>,
+}
+
+/// First half of the per-file pipeline: decode, mask, EIX, the KO checks, the framing step and, when
+/// headcuts are on, the face line. `Err` takes out this image only.
+/// See docs/work-state/2026-12-03-headcut-epic-plan.md.
+pub fn detect(input: &Path, options: &Options, trace: &mut trace::Session) -> Result<Detected, String> {
     let mut prep = preprocessor::prepare(input, options, trace)?;
     // KO: too small to process, so it fails and the batch leaves it in INPUT.
     // See docs/specs/05-routing.md.
@@ -55,6 +83,7 @@ fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options, trace
         )
         .0
     });
+    let mut peeled = None;
     match decision {
         Some(framing::Decision::Centre(content)) => prep.framing = Framing::CentreContent(content),
         Some(framing::Decision::Peel(first)) => {
@@ -67,6 +96,7 @@ fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options, trace
                     class_id: 0,
                     confidence: 1.0,
                 };
+                peeled = Some(original_box(prep.original.dimensions(), prep.working.dimensions(), frame));
                 prep = peel(&prep, frame);
                 classified = Some(judge(&prep, instance, trace));
             }
@@ -74,8 +104,30 @@ fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options, trace
         _ => {}
     }
 
-    // Headcut (`maria_antonieta`), on the picture after framing.
-    let mark = if options.enable_headcuts { headcut(&mut prep, &mut classified, trace) } else { None };
+    // The face line (`maria_antonieta`), on the picture after framing.
+    let face = if options.enable_headcuts { face_line(&prep, &classified, trace) } else { None };
+    // The full-size picture is not needed again until `cut`, which builds it from the file again;
+    // dropping it holds a group's memory near one image's.
+    prep.original = image::RgbImage::new(0, 0);
+    Ok(Detected { prep, peeled, classified, face })
+}
+
+/// Second half of the per-file pipeline: the headcut's cut when [`detect`] found a line, then colours,
+/// route and export.
+pub fn cut(detected: Detected, input: &Path, output: &Path, backup: &Path, trace: &mut trace::Session) -> Result<(), String> {
+    let Detected { mut prep, peeled, mut classified, face } = detected;
+    // The picture `detect` dropped, built again as `preprocess` built it, then cropped as the peel did.
+    prep.original = preprocessor::rebuild_original(input)?;
+    if let Some(b) = peeled {
+        prep.original = image::imageops::crop_imm(&prep.original, b.x, b.y, b.w, b.h).to_image();
+    }
+    let (mark, to_r3) = match face {
+        Some(face) => match headcut(&mut prep, &mut classified, &face, trace)? {
+            Some((share, to_r3)) => (Some(share), to_r3),
+            None => (None, false),
+        },
+        None => (None, false),
+    };
 
     // BGC/FGC, sampled once on every image with a verdict (R1 holds every pixel it invents to the
     // BGC), shared by the stage-90 log, the exporter's filename tag and R1.
@@ -87,7 +139,11 @@ fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options, trace
     let shot = classified
         .as_ref()
         .map(|(class, mask)| shot_classifier::route::Shot { class, mask, bgc });
-    let decision = shot_classifier::route::decide(&prep, shot);
+    let mut decision = shot_classifier::route::decide(&prep, shot);
+    // R3 to R3: the cut picture goes to R3 whatever its verdict routes to; the routes know nothing of it.
+    if to_r3 {
+        decision.route = shot_classifier::route::Route::Fallback;
+    }
     trace_stage_90(&prep, shot.as_ref(), &decision, colors.as_ref(), trace);
     let img = shot_classifier::route::send(&prep, shot, &decision.route, trace);
     let shot = classified
@@ -106,14 +162,8 @@ fn run_file(input: &Path, output: &Path, backup: &Path, options: &Options, trace
 /// see the picture without the frame. The model's crop and the trims are spent, and the bar detector's
 /// box was in the old coordinates, so they are cleared.
 fn peel(prep: &Prepared, frame: Rect) -> Prepared {
-    let (ww, wh) = prep.working.dimensions();
-    let (ow, oh) = prep.original.dimensions();
-    let (fx, fy) = (ow as f32 / ww.max(1) as f32, oh as f32 / wh.max(1) as f32);
-    let x0 = ((frame.x as f32 * fx).round() as u32).min(ow.saturating_sub(1));
-    let y0 = ((frame.y as f32 * fy).round() as u32).min(oh.saturating_sub(1));
-    let x1 = (((frame.x + frame.w) as f32 * fx).round() as u32).clamp(x0 + 1, ow);
-    let y1 = (((frame.y + frame.h) as f32 * fy).round() as u32).clamp(y0 + 1, oh);
-    let original = image::imageops::crop_imm(&prep.original, x0, y0, x1 - x0, y1 - y0).to_image();
+    let b = original_box(prep.original.dimensions(), prep.working.dimensions(), frame);
+    let original = image::imageops::crop_imm(&prep.original, b.x, b.y, b.w, b.h).to_image();
     let working = image::imageops::crop_imm(&prep.working, frame.x, frame.y, frame.w, frame.h).to_image();
     let crop = Rect { x: 0, y: 0, w: working.width(), h: working.height() };
     Prepared {
@@ -125,6 +175,18 @@ fn peel(prep: &Prepared, frame: Rect) -> Prepared {
         framing: Framing::Free,
         letterbox: None,
     }
+}
+
+/// `frame` (`working` coordinates) as a box of the `original` picture, both given as (width, height):
+/// one scale factor per axis, rounded to whole pixels and kept inside the picture.
+fn original_box(original: (u32, u32), working: (u32, u32), frame: Rect) -> Rect {
+    let ((ow, oh), (ww, wh)) = (original, working);
+    let (fx, fy) = (ow as f32 / ww.max(1) as f32, oh as f32 / wh.max(1) as f32);
+    let x0 = ((frame.x as f32 * fx).round() as u32).min(ow.saturating_sub(1));
+    let y0 = ((frame.y as f32 * fy).round() as u32).min(oh.saturating_sub(1));
+    let x1 = (((frame.x + frame.w) as f32 * fx).round() as u32).clamp(x0 + 1, ow);
+    let y1 = (((frame.y + frame.h) as f32 * fy).round() as u32).clamp(y0 + 1, oh);
+    Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
 /// Run the shot classifier, once: the model sees the optimiser's crop (trim 1's), the edge checks the
@@ -176,14 +238,14 @@ fn judge(prep: &Prepared, instance: Instance, trace: &mut trace::Session) -> (Sh
     (class, instance.mask)
 }
 
-/// The headcut step: `maria_antonieta` finds the cut line, what the cut keeps, and the verdict the
-/// cut picture is routed on; this cuts (`peel`, then `judge`). The cut is kept only when there is
-/// such a verdict and the cut picture is not KO; otherwise `prep` and `classified` go on as they
-/// were. Returns the mark for the export when the cut is kept: the share of the picture after framing
-/// that lies below the cut ([`kept_share`]); `None` for no cut.
-/// See docs/work-state/2026-12-03-headcut-epic-plan.md.
-fn headcut(prep: &mut Prepared, classified: &mut Option<(ShotClassification, Mask)>, trace: &mut trace::Session) -> Option<f32> {
-    let (_, mask) = classified.as_ref()?;
+/// The face line, in [`detect`]: `maria_antonieta` finds the cut line on the picture after framing.
+/// `None` when there is no verdict, so no headcut.
+fn face_line(
+    prep: &Prepared,
+    classified: &Option<(ShotClassification, Mask)>,
+    trace: &mut trace::Session,
+) -> Option<Face> {
+    let (class, mask) = classified.as_ref()?;
     // `maria_antonieta` never sees bars: on a bars image it gets only the content box (white bars)
     // or the letterbox's keep box; what the cut keeps is offset back by it.
     let (content, bars) = match (prep.framing, prep.letterbox) {
@@ -192,7 +254,27 @@ fn headcut(prep: &mut Prepared, classified: &mut Option<(ShotClassification, Mas
         (Framing::Free, None) => (Rect { x: 0, y: 0, w: prep.working.width(), h: prep.working.height() }, false),
     };
     let picture = image::imageops::crop_imm(&prep.working, content.x, content.y, content.w, content.h).to_image();
-    let cut_y = maria_antonieta::cut_line(&picture, &mask.cropped(content), bars)?;
+    let top_free = !class.touches_edges.contains(&Edge::Top);
+    let cut_y = maria_antonieta::cut_line(&picture, &mask.cropped(content), bars, top_free, trace);
+    Some(Face { content, bars, cut_y })
+}
+
+/// The headcut step, in [`cut`]: given the cut line, `maria_antonieta` finds what the cut keeps and
+/// the verdict the cut picture is routed on; this cuts (`peel`, then `judge`). The cut is kept when
+/// there is such a verdict; with none, `prep` and `classified` go on as they were. `Err`: a kept
+/// cut fails the KO checks (too small), which fails the image as any KO does. Returns, when the cut
+/// is kept, the mark for the export (the share of the picture after framing that lies below the
+/// cut, [`kept_share`]) and whether the cut picture is forced to R3 (R3 to R3); `None` for no cut.
+/// See docs/work-state/2026-12-03-headcut-epic-plan.md.
+fn headcut(
+    prep: &mut Prepared,
+    classified: &mut Option<(ShotClassification, Mask)>,
+    face: &Face,
+    trace: &mut trace::Session,
+) -> Result<Option<(f32, bool)>, String> {
+    let Some((_, mask)) = classified.as_ref() else { return Ok(None) };
+    let content = face.content;
+    let Some(cut_y) = face.cut_y else { return Ok(None) };
     let keep = maria_antonieta::square_frame(content.w, content.h, cut_y);
     let share = kept_share(content.h, keep);
     let frame = Rect { x: content.x + keep.x, y: content.y + keep.y, ..keep };
@@ -214,29 +296,31 @@ fn headcut(prep: &mut Prepared, classified: &mut Option<(ShotClassification, Mas
         let shot = shot_classifier::route::Shot { class: verdict, mask: &cut_mask, bgc: None };
         shot_classifier::route::decide(prep, Some(shot)).route
     };
-    let not_ko = |verdict: &ShotClassification| {
-        check_ko("cut image", prep.original.width().max(prep.original.height()), UPSCALE).is_ok()
-            && check_mask_ko(prep, verdict, &cut_mask).is_ok()
-    };
-    let verdict = uncut
-        .1
-        .as_ref()
-        .and_then(|(before, _)| maria_antonieta::cut_verdict(before, &judged, route_of))
-        .filter(not_ko);
+    // The route the picture takes without the cut, decided as `cut` decides it.
+    let verdict = uncut.1.as_ref().and_then(|(before, before_mask)| {
+        let uncut_route = || {
+            let shot = shot_classifier::route::Shot { class: before, mask: before_mask, bgc: None };
+            shot_classifier::route::decide(&uncut.0, Some(shot)).route
+        };
+        maria_antonieta::cut_verdict(before, &judged, (frame.w, frame.h), route_of, uncut_route)
+    });
     match verdict {
         Some(verdict) => {
+            // A kept cut that is too small fails the whole image.
+            check_ko("cut image", prep.original.width().max(prep.original.height()), UPSCALE)?;
+            check_mask_ko(prep, &verdict.verdict, &cut_mask)?;
             // The log's EIX is the verdict the cut picture is routed on, as in the file name's tag.
-            let eix = shot_classifier::shotcode::eix_bits(&verdict.touches_edges);
+            let eix = shot_classifier::shotcode::eix_bits(&verdict.verdict.touches_edges);
             trace.record(|r| r.eix = Some(eix));
-            *classified = Some((verdict, cut_mask));
-            Some(share)
+            *classified = Some((verdict.verdict, cut_mask));
+            Ok(Some((share, verdict.to_r3)))
         }
         None => {
             (*prep, *classified) = uncut;
             if let Some(logged) = logged {
                 trace.record(|r| (r.eix, r.mask_too_small, r.mask_coverage, r.mask_aspect) = logged);
             }
-            None
+            Ok(None)
         }
     }
 }
@@ -470,6 +554,40 @@ mod tests {
 
         let small_trim = ko_prep(Rect { x: 0, y: 0, w: 200, h: 200 });
         assert!(check_ko("trimmed image", longest_in_original(&small_trim, small_trim.trims.first), UPSCALE).is_err());
+    }
+
+    /// A white `w`x`h` picture (original and working alike) with a subject block `subject`, and the
+    /// face line `cut_y`, for [`headcut`].
+    fn headcut_case(w: u32, h: u32, subject: Rect, cut_y: u32) -> (Prepared, Option<(ShotClassification, Mask)>, Face) {
+        let img = image::RgbImage::from_pixel(w, h, image::Rgb([255, 255, 255]));
+        let prep = Prepared {
+            original: img.clone(),
+            working: img,
+            model_input: image::RgbImage::new(1, 1),
+            crop: Rect { x: 0, y: 0, w, h },
+            trims: Trims::NONE,
+            framing: Framing::Free,
+            letterbox: None,
+        };
+        let classified = Some((ShotClassification::default(), ko_mask(w, h, Some(subject))));
+        (prep, classified, Face { content: Rect { x: 0, y: 0, w, h }, bars: false, cut_y: Some(cut_y) })
+    }
+
+    /// A kept cut that is too small (KO) fails the image instead of going on uncut; the same picture
+    /// large enough keeps the cut.
+    #[test]
+    fn a_kept_cut_that_is_too_small_fails_the_image() {
+        let mut trace = trace::Session::inert();
+        // Large: 1000x1600 cut at 400 keeps 1000x1200.
+        let (mut prep, mut classified, face) = headcut_case(1000, 1600, Rect { x: 300, y: 200, w: 400, h: 1200 }, 400);
+        let kept = headcut(&mut prep, &mut classified, &face, &mut trace);
+        assert_eq!(kept.map(|k| k.map(|(share, _)| share)), Ok(Some(0.75)));
+        assert_eq!(prep.working.dimensions(), (1000, 1200));
+
+        // Small: 300x480 cut at 80 keeps 300x400, longest side 400 x 1.4 under MIN_SIZE.
+        let (mut prep, mut classified, face) = headcut_case(300, 480, Rect { x: 100, y: 60, w: 100, h: 360 }, 80);
+        let kept = headcut(&mut prep, &mut classified, &face, &mut trace);
+        assert!(kept.unwrap_err().contains("cut image"));
     }
 
     /// The mark is rows kept over the framed picture's height: 100 rows cut at row 20 give 0.8, and

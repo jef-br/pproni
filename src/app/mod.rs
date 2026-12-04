@@ -1,7 +1,9 @@
 //! Application shell: folder discovery, localized prompts, batch orchestration, completion alert.
 
 pub mod batch;
+pub mod groups;
 pub mod i18n;
+pub mod neighbours;
 pub mod progress;
 pub mod theme;
 

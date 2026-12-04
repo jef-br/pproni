@@ -1,5 +1,6 @@
 //! Headcutting: every headcut rule lives here. [`cut_line`] finds where to cut the picture after
-//! framing (faces found by YuNet in a square at the top of the mask box), [`square_frame`] what the
+//! framing (faces found by YuNet in a square at the top of the mask box; with zero faces, the
+//! no-face `heuristic`), [`square_frame`] what the
 //! cut keeps, and [`cut_verdict`] the verdict the cut picture is routed on, or none (no cut);
 //! [`preflight`] builds the session at startup. `core::run_file` runs these steps and does the
 //! cutting itself; this module never sees bars or a frame.
@@ -9,10 +10,12 @@
 //! docs/work-state/2026-10-28-headcuts.md. Embedding: see docs/architecture/05-single-exe.md.
 //! YuNet's input and outputs: see docs/architecture/modules/core-preprocessor-maria-antonieta.md.
 
+use super::heuristic;
 use crate::core::config;
 use crate::core::shot_classifier::geometry::Rect;
 use crate::core::shot_classifier::route::Route;
 use crate::core::shot_classifier::{Edge, Mask, ShotClassification};
+use crate::core::trace;
 use image::{imageops, RgbImage};
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
@@ -108,16 +111,45 @@ pub fn preflight() -> Result<(), String> {
 
 /// Where to cut `picture` (working resolution, after framing, bars left out), whose subject is
 /// `mask` (the same size): the first row the cut keeps, or `None` for no cut. YuNet looks for faces
-/// in a square at the top of the mask box; `face_cut` turns what it finds into the line. `bars`:
-/// `picture` is the box inside bars, so the line must also pass `bars_room`.
-pub fn cut_line(picture: &RgbImage, mask: &Mask, bars: bool) -> Option<u32> {
+/// in a square at the top of the mask box; `face_cut` turns what it finds into the line. With zero
+/// faces and `top_free` (the verdict's top edge is not touched, EIX `0xxx`), the `heuristic` gives the
+/// line and its outcome goes to `trace`. `bars`: `picture` is the box inside bars, so the line must
+/// also pass `bars_room`, whichever found it.
+pub fn cut_line(picture: &RgbImage, mask: &Mask, bars: bool, top_free: bool, trace: &mut trace::Session) -> Option<u32> {
+    let faces = face_lines(picture, mask)?;
+    let cut_y = if faces.is_empty() {
+        heuristic_line(picture, mask, top_free, trace)?
+    } else {
+        face_cut(&faces, picture.height())?
+    };
+    (!bars || bars_room(picture.height(), cut_y, mask.bounds()?.w)).then_some(cut_y)
+}
+
+/// The no-face heuristic's line, asked only when the top edge is free (`top_free`); its outcome, a
+/// cut row or the check that refused, goes to `trace`.
+fn heuristic_line(picture: &RgbImage, mask: &Mask, top_free: bool, trace: &mut trace::Session) -> Option<u32> {
+    if !top_free {
+        return None;
+    }
+    let found = heuristic::find_cut(picture, mask);
+    trace.record(|r| {
+        r.heuristic = Some(match found {
+            Ok(row) => format!("line at row {row}"),
+            Err(why) => format!("no cut: {why:?}"),
+        })
+    });
+    found.ok()
+}
+
+/// What YuNet finds in `picture` (as for [`cut_line`]), one entry per face: its philtrum line in
+/// `picture` rows, or `None` when the line is not valid. The outer `None`: no mask box, or the model
+/// run failed.
+pub fn face_lines(picture: &RgbImage, mask: &Mask) -> Option<Vec<Option<u32>>> {
     let s = session().ok()?;
-    let bbox = mask.bounds()?;
-    let at = section(picture.dimensions(), bbox)?;
+    let at = section(picture.dimensions(), mask.bounds()?)?;
     let crop = imageops::crop_imm(picture, at.x, at.y, at.w, at.h).to_image();
     let faces = detect_philtra(s, &crop)?;
-    let cut_y = at.y + face_cut(&faces, picture.height())?;
-    (!bars || bars_room(picture.height(), cut_y, bbox.w)).then_some(cut_y)
+    Some(faces.into_iter().map(|line| line.map(|y| at.y + y)).collect())
 }
 
 /// The bars rule, for a picture that is the box inside bars: the rows a cut at `cut_y` keeps of a
@@ -139,29 +171,48 @@ pub fn square_frame(width: u32, height: u32, cut_y: u32) -> Rect {
     Rect { x: (width - h) / 2, y: cut_y, w: h, h }
 }
 
+/// What [`cut_verdict`] decides for a kept cut.
+#[derive(Debug, Clone)]
+pub struct KeptCut {
+    /// The verdict the cut picture is tagged, logged and (unless `to_r3`) routed on.
+    pub verdict: ShotClassification,
+    /// R3 to R3: the cut picture goes to R3 whatever `verdict` routes to; the caller forces it.
+    pub to_r3: bool,
+}
+
 /// The verdict the cut picture is routed on from here on (routing, R1's pins, the EIX tag): the
-/// first of `CASCADE` that `route_of` sends to a route `keeps_cut` accepts, or `None` (no cut).
-/// `before` is the verdict before the cut, `judged` the cut picture's own.
+/// first of `CASCADE` that `route_of` sends to a route `keeps_cut` accepts. Failing that, when the
+/// uncut picture goes to R3, the cut is kept under the first of `CASCADE` and goes to R3 (`to_r3`);
+/// else `None` (no cut). `before` is the verdict before the cut, `judged` the cut picture's own,
+/// `cut_size` its (width, height); `uncut_route` is the route the picture takes without the cut,
+/// asked only when no verdict of the cascade keeps the cut.
 pub fn cut_verdict(
     before: &ShotClassification,
     judged: &ShotClassification,
+    cut_size: (u32, u32),
     route_of: impl Fn(&ShotClassification) -> Route,
-) -> Option<ShotClassification> {
-    CASCADE
-        .iter()
-        .map(|forced| with_touched(judged, forced))
-        .find(|verdict| keeps_cut(before, &route_of(verdict)))
+    uncut_route: impl FnOnce() -> Route,
+) -> Option<KeptCut> {
+    let mut forced = CASCADE.iter().map(|forced| with_touched(judged, forced));
+    let first = forced.next()?;
+    for verdict in std::iter::once(first.clone()).chain(forced) {
+        if keeps_cut(before, cut_size, &route_of(&verdict)) {
+            return Some(KeptCut { verdict, to_r3: false });
+        }
+    }
+    (uncut_route() == Route::Fallback).then_some(KeptCut { verdict: first, to_r3: true })
 }
 
-/// The headcut gate, on the route the cut picture takes: R1 or R2 keeps the cut, R3 does not. No
-/// verdict is refused, but a picture with Left and Right touched before the cut (`x1x1`) cannot go
-/// to R1 (center & stretch), so for it only R2 keeps the cut.
-fn keeps_cut(before: &ShotClassification, route: &Route) -> bool {
+/// The headcut gate, on the route the cut picture (`cut_size`, width x height) takes: R1 or R2 keeps
+/// the cut, R3 does not. A picture with Left and Right touched before the cut (`x1x1`) cannot go to
+/// R1 (center & stretch), so for it only R2 keeps the cut; R2 centres a square, which trims rows
+/// below the cut when the picture is taller than wide, so R2 keeps the cut only when it is not.
+fn keeps_cut(before: &ShotClassification, cut_size: (u32, u32), route: &Route) -> bool {
     let left_and_right =
         before.touches_edges.contains(&Edge::Left) && before.touches_edges.contains(&Edge::Right);
     match route {
         Route::CenterAndStretch(_) => !left_and_right,
-        Route::CropSquare(_) => true,
+        Route::CropSquare(_) => cut_size.1 <= cut_size.0,
         Route::Fallback => false,
     }
 }
@@ -209,7 +260,7 @@ fn section(picture: (u32, u32), bbox: Rect) -> Option<Rect> {
 /// of the picture's height, else no cut. Zero: no cut.
 fn face_cut(faces: &[Option<u32>], picture_h: u32) -> Option<u32> {
     match faces {
-        // Zero faces: no cut for now; the heuristic of #38 comes in here.
+        // Zero faces: no cut here; `cut_line` asks the heuristic.
         [] => None,
         [one] => *one,
         _ => {
@@ -408,34 +459,112 @@ mod tests {
         Route::CropSquare(crop_plan::from_mask(&RgbImage::new(1, 1)))
     }
 
+    /// A cut picture as wide as it is tall.
+    const SQUARE: (u32, u32) = (1000, 1000);
+
     /// The cascade with a fake router: the EIX strings in `routes` go to their route, every other
-    /// one to R3. Gives the winner's EIX and every EIX the router was asked about, in order.
-    fn cascade(before: &str, judged: &str, routes: &[(&str, Route)]) -> (Option<String>, Vec<String>) {
+    /// one to R3. The uncut picture goes to `uncut`. Gives the winner's EIX (`+r3` when the cut
+    /// picture is forced to R3) and every EIX the router was asked about, in order.
+    fn cascade_of(
+        before: &str,
+        judged: &str,
+        size: (u32, u32),
+        routes: &[(&str, Route)],
+        uncut: Route,
+    ) -> (Option<String>, Vec<String>) {
         let asked = RefCell::new(Vec::new());
-        let won = cut_verdict(&verdict(before), &verdict(judged), |v| {
-            let eix = shotcode::eix_bits(&v.touches_edges);
-            asked.borrow_mut().push(eix.clone());
-            routes.iter().find(|(e, _)| *e == eix).map_or(Route::Fallback, |(_, r)| *r)
-        });
-        (won.map(|v| shotcode::eix_bits(&v.touches_edges)), asked.into_inner())
+        let won = cut_verdict(
+            &verdict(before),
+            &verdict(judged),
+            size,
+            |v| {
+                let eix = shotcode::eix_bits(&v.touches_edges);
+                asked.borrow_mut().push(eix.clone());
+                routes.iter().find(|(e, _)| *e == eix).map_or(Route::Fallback, |(_, r)| *r)
+            },
+            || uncut,
+        );
+        let tag = |k: KeptCut| shotcode::eix_bits(&k.verdict.touches_edges) + if k.to_r3 { "+r3" } else { "" };
+        (won.map(tag), asked.into_inner())
     }
 
-    /// The gate refuses no verdict any more. R1 or R2 keeps the cut and R3 never does; with Left
-    /// and Right touched before the cut (`x1x1`), only R2 does.
+    /// The cascade on a square cut picture whose uncut picture goes to R1 (so R3 to R3 is out).
+    fn cascade(before: &str, judged: &str, routes: &[(&str, Route)]) -> (Option<String>, Vec<String>) {
+        cascade_of(before, judged, SQUARE, routes, r1())
+    }
+
+    /// The gate refuses no verdict. R1 or R2 keeps the cut and R3 never does; with Left and Right
+    /// touched before the cut (`x1x1`), only R2 does; R2 only when the cut picture is not taller
+    /// than wide.
     #[test]
     fn the_headcut_gate_refuses_no_verdict() {
         for before in ["0000", "1000", "0001", "0100", "1100", "0010", "1010"] {
             let v = verdict(before);
-            assert!(keeps_cut(&v, &r1()), "{before}");
-            assert!(keeps_cut(&v, &r2()), "{before}");
-            assert!(!keeps_cut(&v, &Route::Fallback), "{before}");
+            assert!(keeps_cut(&v, SQUARE, &r1()), "{before}");
+            assert!(keeps_cut(&v, SQUARE, &r2()), "{before}");
+            assert!(!keeps_cut(&v, SQUARE, &Route::Fallback), "{before}");
         }
         for before in ["0101", "1101", "0111", "1111"] {
             let v = verdict(before);
-            assert!(keeps_cut(&v, &r2()), "{before}");
-            assert!(!keeps_cut(&v, &r1()), "{before}");
-            assert!(!keeps_cut(&v, &Route::Fallback), "{before}");
+            assert!(keeps_cut(&v, SQUARE, &r2()), "{before}");
+            assert!(!keeps_cut(&v, SQUARE, &r1()), "{before}");
+            assert!(!keeps_cut(&v, SQUARE, &Route::Fallback), "{before}");
         }
+    }
+
+    /// R2 trims rows below the cut of a picture taller than wide, so it does not keep that cut; R1
+    /// keeps it. A picture wider than tall, or square, may end in R2.
+    #[test]
+    fn r2_keeps_the_cut_only_when_the_picture_is_not_taller_than_wide() {
+        let v = verdict("0000");
+        assert!(keeps_cut(&v, (1000, 1000), &r2()));
+        assert!(keeps_cut(&v, (1000, 999), &r2()));
+        assert!(!keeps_cut(&v, (1000, 1001), &r2()));
+        assert!(keeps_cut(&v, (1000, 1500), &r1()));
+        // Image 19: the tall cut picture is judged on, 11x1 to R2 is refused, 1xxx to R1 wins.
+        let tall = (1000, 1500);
+        let routes = [("1101", r2()), ("1000", r1())];
+        assert_eq!(cascade_of("0000", "0000", tall, &routes, r1()).0, Some("1000".into()));
+        // Every verdict goes to R2: no cut on a tall picture (the uncut one is not R3).
+        let all_r2 = [("1101", r2()), ("1000", r2()), ("1010", r2())];
+        assert_eq!(cascade_of("0000", "0000", tall, &all_r2, r1()).0, None);
+        assert_eq!(cascade_of("0000", "0000", SQUARE, &all_r2, r1()).0, Some("1101".into()));
+    }
+
+    /// R3 to R3: no verdict keeps the cut and the uncut picture goes to R3, so the cut is kept under
+    /// the first verdict of the cascade (`11x1`) and the cut picture is forced to R3, whatever that
+    /// verdict routes to. The uncut route is asked only then.
+    #[test]
+    fn r3_to_r3_keeps_the_cut_as_11x1_and_forces_r3() {
+        let all = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let got = cascade_of("0000", "0000", SQUARE, &[], Route::Fallback);
+        assert_eq!(got, (Some("1101+r3".into()), all(&["1101", "1000", "1010"])));
+        // `x` as judged: judged 0010 makes the first verdict 1111.
+        assert_eq!(cascade_of("0000", "0010", SQUARE, &[], Route::Fallback).0, Some("1111+r3".into()));
+        // The uncut picture goes to R1 or R2: no cut.
+        assert_eq!(cascade_of("0000", "0000", SQUARE, &[], r1()).0, None);
+        assert_eq!(cascade_of("0000", "0000", SQUARE, &[], r2()).0, None);
+        // A verdict that keeps the cut wins before R3 to R3 is looked at, and is not forced.
+        let won = cascade_of("0000", "0000", SQUARE, &[("1000", r1())], Route::Fallback);
+        assert_eq!(won.0, Some("1000".into()));
+        // 11x1 goes to R1 with Left and Right touched before: refused, but the cut is kept and forced to R3.
+        let refused = [("1101", r1()), ("1000", r1()), ("1010", r1())];
+        assert_eq!(cascade_of("0101", "0000", SQUARE, &refused, Route::Fallback).0, Some("1101+r3".into()));
+        // 11x1 goes to R2 on a tall picture: refused, kept and forced to R3.
+        let tall_r2 = [("1101", r2())];
+        assert_eq!(cascade_of("0000", "0000", (1000, 1500), &tall_r2, Route::Fallback).0, Some("1101+r3".into()));
+    }
+
+    /// The uncut route is not asked when a verdict keeps the cut.
+    #[test]
+    fn the_uncut_route_is_asked_only_when_needed() {
+        let asked = RefCell::new(0);
+        let won = cut_verdict(&verdict("0000"), &verdict("0000"), SQUARE, |_| r1(), || {
+            *asked.borrow_mut() += 1;
+            Route::Fallback
+        });
+        assert_eq!(won.map(|k| k.to_r3), Some(false));
+        assert_eq!(*asked.borrow(), 0);
     }
 
     #[test]
@@ -476,18 +605,19 @@ mod tests {
     #[test]
     fn faces_are_cut_only_at_one_height() {
         let h = 1000;
-        let tolerance = (config::HEADCUT_SAME_HEIGHT_TOLERANCE * h as f32) as u32;
-        let half = tolerance / 2;
+        // The tolerance is 0: the same height means the same row.
+        assert_eq!(config::HEADCUT_SAME_HEIGHT_TOLERANCE, 0.0);
         // Zero faces: no cut.
         assert_eq!(face_cut(&[], h), None);
         // One face: its own line.
         assert_eq!(face_cut(&[Some(420)], h), Some(420));
-        // Two at the same height: cut at their mean.
-        assert_eq!(face_cut(&[Some(400 - half), Some(400 + half)], h), Some(400));
-        // Two at different heights: no cut.
-        assert_eq!(face_cut(&[Some(400), Some(400 + tolerance + 1)], h), None);
+        // Two or more on the same row: cut there.
+        assert_eq!(face_cut(&[Some(400), Some(400)], h), Some(400));
+        assert_eq!(face_cut(&[Some(400), Some(400), Some(400)], h), Some(400));
+        // One row apart: no cut.
+        assert_eq!(face_cut(&[Some(400), Some(401)], h), None);
         // Nine at different heights (44): no cut.
-        let nine: Vec<Option<u32>> = (0..9).map(|i| Some(100 + i * (tolerance + 10))).collect();
+        let nine: Vec<Option<u32>> = (0..9).map(|i| Some(100 + i * 10)).collect();
         assert_eq!(face_cut(&nine, h), None);
     }
 
@@ -526,6 +656,43 @@ mod tests {
         // Exactly 75% of the mask width is enough.
         assert!(bars_room(600, 0, 800));
         assert!(!bars_room(599, 0, 800));
+    }
+
+    /// A 400x700 picture whose mask is a person: head 100 px wide, a neck dip, shoulders to 250 px.
+    fn person_picture() -> (RgbImage, Mask) {
+        let widths = (0..600u32).map(|k| match k {
+            0..=39 => 20 + 2 * k,
+            40..=79 => 100,
+            80..=109 => 100 - 2 * (k - 80),
+            110..=124 => 40 + 2 * (k - 110),
+            125..=139 => 70 + 12 * (k - 125),
+            _ => 250,
+        });
+        let mut data = vec![0u8; 400 * 700];
+        for (k, w) in widths.enumerate() {
+            let y = 40 + k;
+            for x in (400 - w as usize) / 2..(400 - w as usize) / 2 + w as usize {
+                data[y * 400 + x] = 255;
+            }
+        }
+        (RgbImage::from_pixel(400, 700, image::Rgb([200, 150, 120])), Mask { width: 400, height: 700, data })
+    }
+
+    #[test]
+    fn the_heuristic_is_asked_only_when_the_top_edge_is_free() {
+        let (picture, mask) = person_picture();
+        let mut trace = trace::Session::inert();
+        assert_eq!(heuristic_line(&picture, &mask, true, &mut trace), Some(130));
+        assert_eq!(heuristic_line(&picture, &mask, false, &mut trace), None);
+    }
+
+    #[test]
+    fn the_heuristic_line_must_still_pass_the_bars_room_rule() {
+        let (picture, mask) = person_picture();
+        let cut_y = heuristic_line(&picture, &mask, true, &mut trace::Session::inert()).unwrap();
+        // Same rule as a face's cut: 570 rows kept of a mask 250 wide is room enough; 100 rows is not.
+        assert!(bars_room(picture.height(), cut_y, 250));
+        assert!(!bars_room(230, cut_y, 250));
     }
 
     #[test]

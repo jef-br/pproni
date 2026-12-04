@@ -2,8 +2,16 @@
 
 [Up: module pages](TOC-module-architecture.md)
 
-The two dev harnesses in `examples/`: `run_dir` (batch-runs the shot classifier) and
-`inspect_birefnet` (prints a model's tensors). Neither ships in the exe.
+The dev harnesses in `examples/`: `run_dir` (batch-runs the shot classifier), `inspect_birefnet` (prints a model's tensors) and
+`calibrate_heuristic` (below). None ships in the exe.
+
+## calibrate_heuristic
+* Run: `cargo run --release --example calibrate_heuristic -- <image folder>`. It starts the runtime as the exe does (`core::preflight`).
+* For every image where YuNet finds exactly one face it prints one CSV row: `file,yunet_cut_row,heuristic,height`.
+* Both cut rows are on the picture after framing, the box `core::detect` hands the headcut; `height` is that picture's height.
+* `heuristic` is its cut row or `no cut: <check>`. It runs whatever the top edge says, so every one-face image gets a row.
+* Images with no face or several faces are skipped.
+* Use: set the `HEURISTIC_*` values by hand against YuNet's lines. It never runs in the shipped exe.
 
 ## run_dir: files written
 For every input, into `<output_dir>`:

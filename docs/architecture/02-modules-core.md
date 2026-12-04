@@ -4,17 +4,18 @@
 
 | Module | Surface |
 |---|---|
-| `core` | `process_file(input, output, backup, options) -> Result<(), String>`, `preflight()`, `backend()` |
+| `core` | `process_file(input, output, backup, options) -> Result<(), String>` (runs `detect`, then `cut`), `detect(input, options, trace) -> Result<Detected, String>`, `cut(detected, input, output, backup, trace)`, `Detected`, `Face`, `preflight()`, `backend()`: [core](modules/core.md) |
 | `core::config` | `JPEG_QUALITY`, `WORKING_SIZE`, `GATE_MARGIN_PX`, `REFINE_NARROW_BAND_PX`, `REFINE_SAFETY_PX`, `REFINE_CONTEXT_PX`, the model paths (`birefnet_model_path!`, `yunet_model_path!`); every other tuning value: [core-config](modules/core-config.md) |
 | `core::options` | `Options` (`enable_headcuts`), built once per run |
 | `core::runtime` | `onnxruntime_dylib()`: unpacks the embedded ONNX Runtime |
-| `core::trace` | `begin`, `image`, `note`, `active`, `debug_enabled`: the debug trace, on only with the `PPRONI_DEBUG_TAGS` marker |
-| `core::preprocessor` | `Decoded`, `Prepared`, `Trims`, `Framing`, `load`, `preprocess`, `prepare`; `optimizer::optimize`, `optimize_both`, `Optimised`, `detect_letterbox`, `LetterboxReport`, `EdgeKind`, `trim_letterbox`, `highpass_texture`, `background_texture` |
-| `core::preprocessor::maria_antonieta` | `cut_line(picture, mask, bars) -> Option<u32>`, `square_frame(width, height, cut_y) -> Rect`, `cut_verdict(before, judged, route_of) -> Option<ShotClassification>`, `preflight()`: every headcut rule, on an embedded YuNet (OpenCV Zoo, BSD-3-Clause) ONNX. It never sees bars or a frame. `core::run_file` calls them through a private `headcut` step after framing, when `Options::enable_headcuts` is on |
+| `core::trace` | `begin`, `Session` (`inert`, `image`, `record`, `active`), `Record`, `render`, `debug_enabled`: the debug trace, one `Session` per image, on only with the `PPRONI_DEBUG_TAGS` marker. Call sites take `trace: &mut trace::Session` as their last parameter: [core-trace](modules/core-trace.md) |
+| `core::preprocessor` | `Decoded`, `Prepared`, `Trims`, `Framing`, `load`, `preprocess`, `prepare`, `rebuild_original`; `optimizer::optimize`, `optimize_both`, `Optimised`, `detect_letterbox`, `LetterboxReport`, `EdgeKind`, `trim_letterbox`, `highpass_texture`, `background_texture` |
+| `core::preprocessor::heuristic` | `find_cut(image, mask) -> Result<u32, NoCut>`, `NoCut`: the headcut for a picture in which YuNet found no face, from the mask alone: [heuristic](modules/core-preprocessor-heuristic.md) |
+| `core::preprocessor::maria_antonieta` | `cut_line(picture, mask, bars, top_free, trace) -> Option<u32>`, `face_lines(picture, mask)`, `square_frame(width, height, cut_y) -> Rect`, `cut_verdict(before, judged, cut_size, route_of, uncut_route) -> Option<KeptCut>`, `KeptCut`, `preflight()`: every headcut rule, on an embedded YuNet (OpenCV Zoo, BSD-3-Clause) ONNX. It never sees bars or a frame. `core::detect` calls `cut_line` (through `face_line`), `core::cut` calls the rest through a private `headcut` step, when `Options::enable_headcuts` is on |
 | `core::framing` | `decide`, `Decision` (`Keep`, `Centre`, `Peel`), `border_colour`, `deepen_peel` |
 | `core::processor::routes` | the three route modules below; the decision itself is `core::shot_classifier::route` (`Route`, `R1Job`, `Shot`, `Decision`, `decide`, `send`, `plan_square`) |
 | `core::processor::routes::{center_and_stretch, crop_square, fallback}` | `apply` |
-| `core::exporter` | `export` (last argument `mark: Option<f32>`), `ShotInputs`, `shot_tags`, `colors::sample` (BGC/FGC), `colors::parse_hex`, `resize::to_envelope`, `save::save_jpeg_marked`, `save::save_jpeg_srgb`, `save::read_mark`, `save::read_mark_file`, `icc::srgb_profile` |
+| `core::exporter` | `export` (last arguments `mark: Option<f32>`, `trace: &mut trace::Session`), `ShotInputs`, `shot_tags`, `colors::sample` (BGC/FGC), `colors::parse_hex`, `resize::to_envelope`, `save::save_jpeg_marked`, `save::save_jpeg_srgb`, `save::read_mark`, `save::read_mark_file`, `icc::srgb_profile` |
 
 `core::framing` runs once after the model, on trim 1's box, trim 2's box (when it moved), the number of
 edges the subject touches and the mask. It tells padding and frames from real backdrop:

@@ -43,7 +43,7 @@ Into the output image's folder:
   per slot) and written by `trace::render` when the image is done. Header (file name, sizes,
   colour profile, BGC/FGC), then a block per stage: 01, 02 (letterbox check, trims, levels),
   03 (one-line conclusion: flat or not, bars, second layer), 11/12/15 (model sizes, `EIX`, mask
-  coverage and aspect ratio, `Mask_too_small`, and the headcut switch) and 90 (route, bbox,
+  coverage and aspect ratio, `Mask_too_small`, the headcut switch and, only when the no-face heuristic ran, its `Heuristic` row) and 90 (route, bbox,
   canvas, note), then a fixed legend. A slot with no value prints `_`. Numbers marked `xxxx` are
   4 wide, padded on the left; a longer number widens the row. Edge kinds print as `BG`,
   `FlatOther`, `Varied`. After a frame peel or headcut the edge check runs again: block 15 shows
@@ -54,9 +54,17 @@ Into the output image's folder:
   block 12 only when the model run really failed. The colour profile reads `sRGB`,
   `<name> → sRGB` or `none, taken as sRGB`.
 
-To add a log slot: a field in `Record`, a line in `render`, and `trace::record(|r| ...)` where the
+To add a log slot: a field in `Record`, a line in `render`, and `trace.record(|r| ...)` where the
 value is known (the closure runs only while tracing). A test in `core/trace.rs` compares `render`
 with `tests/fixtures/log_layout_sample.txt`.
+
+## The per-image handle
+* `trace::begin(output)` returns a `trace::Session`, one per image. It holds that image's `Record`, folder and file stem.
+* The `Session` travels with its image as `trace: &mut trace::Session`, the last parameter of `prepare`, `preprocess`, `optimize`, `optimize_both`, `colour_balance`, `export`, `route::send`, `crop_square::apply`, `classify_instance` and `SegmentationModel::segment`. No thread-local slot holds it, so several images can share one thread, each with its own `Session`.
+* `trace.record(..)` sets `Record` fields, `trace.image(index, ..)` saves a stage picture and `trace.active()` says whether the handle traces.
+* With the `PPRONI_DEBUG_TAGS` marker off, `begin` returns `Session::inert()`. It runs no closure and writes nothing.
+* `Drop` for `Session` writes the grey placeholders for stages never reached, the segmask placeholder, the KO export placeholder and `log.txt`, in that order.
+* `Session` is `Send`, not `Sync`: it can move to another thread, but two threads cannot share it.
 
 A stage's picture is built by a closure that runs only while tracing, so an overlay costs nothing
 in a normal run.

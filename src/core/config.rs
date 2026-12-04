@@ -275,10 +275,79 @@ pub const HEADCUT_BARS_MAX_SHORTFALL: f32 = 0.25;
 
 /// Headcut with two or more faces: their philtrum lines count as one height when the highest and the
 /// lowest differ by at most this share of the picture's height (the picture after framing); the cut
-/// is then at their mean. Starting value, user's call.
+/// is then at their mean. 0 = every face's line on the same row, exact equality. User's value, 2026-12-04.
 /// See docs/work-state/2026-12-03-headcut-epic-plan.md.
-pub const HEADCUT_SAME_HEIGHT_TOLERANCE: f32 = 0.02;
+pub const HEADCUT_SAME_HEIGHT_TOLERANCE: f32 = 0.0;
+
+// The no-face heuristic (`preprocessor::heuristic`): every number it uses. "Plan value": the plan
+// sets it; the rest are starting values the user decides. See docs/work-state/2026-12-03-headcut-epic-plan.md.
+
+/// First search band: crown down to this share of the mask box height. Plan value.
+pub const HEURISTIC_FIRST_BAND_SHARE: f32 = 0.40;
+
+/// Once the head is found, the band reaches crown + this many head heights. Plan value.
+pub const HEURISTIC_BAND_HEADS: f32 = 2.0;
+
+/// Rows in the centred moving average of the width profile; odd. Starting value, user's call.
+pub const HEURISTIC_SMOOTH_ROWS: usize = 5;
+
+/// Neck dip: width at or below this share of the head width. Starting value, user's call.
+pub const HEURISTIC_NECK_MAX_SHARE: f32 = 0.85;
+
+/// Shoulders start at this x head width. Plan value; calibration keeps it within 1.33 to 2.0.
+pub const HEURISTIC_SHOULDER_RATIO: f32 = 1.5;
+
+/// Chin = narrowest neck row + this share of head height (< 1). Starting value, user's call.
+pub const HEURISTIC_CHIN_BELOW_NECK_SHARE: f32 = 0.10;
+
+/// Long hair, no neck dip: head height = (shoulder row - crown) / this. Plan value.
+pub const HEURISTIC_HEADS_TO_SHOULDERS: f32 = 1.4;
+
+/// Hair: at least this share of brightness steps run along x. Starting value, user's call.
+pub const HEURISTIC_HAIR_MIN_X_SHARE: f32 = 0.6;
+
+/// Cut row = crown + this x (chin - crown), from docs/humpropcalc.jpg. Plan's starting value.
+pub const HEURISTIC_PHILTRUM_SHARE: f32 = 0.74;
+
+/// Lowest mask box height / width counted as human. Starting value, user's call.
+pub const HEURISTIC_HUMAN_ASPECT_MIN: f32 = 0.5;
+
+/// Highest mask box height / width counted as human. Starting value, user's call.
+pub const HEURISTIC_HUMAN_ASPECT_MAX: f32 = 7.0;
 
 /// Decimals of the headcut mark's value in the export (`ma:0.8000`). Starting value, user's call.
 /// See docs/work-state/2026-12-03-headcut-epic-plan.md.
 pub const MARK_DECIMALS: usize = 4;
+
+// ---- Batch grouping ---------------------------------------------------------------------------
+// How `app::groups` reduces a file name to its key. The rule is PRISM's exact-key sibling match.
+
+/// Words that name the shot, not the product: never part of a grouping key. PRISM's list, user's call.
+pub const SHOT_WORDS: &[&str] = &[
+    "front",
+    "back",
+    "side",
+    "top",
+    "detail",
+    "ret",
+    "retouch",
+    "retouched",
+    "copy",
+];
+
+/// Most letters a code may start with: `f2` and `p213662` stay whole, `det0` is cut into `det`
+/// and `0`. PRISM's value, user's call.
+pub const CODE_MAX_LETTERS: usize = 2;
+
+/// Most digits of a shot number (`_2`, ` (2)`, `543`). Shot numbers are dropped; longer numbers (a
+/// year, a 7-8 digit stem) stay in the key. PRISM's value, user's call.
+pub const SHOT_NUMBER_MAX_DIGITS: usize = 3;
+
+/// Batch noise (a brand, a collection): a word carried by more than `NOISE_SHARE` of the batch's
+/// files and by more than `NOISE_FLOOR_FILES` files. PRISM's values, user's call.
+pub const NOISE_SHARE: f64 = 0.5;
+pub const NOISE_FLOOR_FILES: usize = 10;
+
+/// Most files in one group: a bigger one is cut into consecutive groups of at most this many.
+/// User's value, 2026-12-04.
+pub const GROUP_MAX_MEMBERS: usize = 15;

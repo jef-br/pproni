@@ -5,7 +5,9 @@
 | Module | Surface | Notes |
 |---|---|---|
 | `app` | `run_default()` | the no-argument entry; Windows: `shell::run`, other hosts: usage line |
-| `app::batch` | `run(input, output, backup, footer, lang, options) -> Summary`, `Summary` | rayon fan-out, one level of subfolder recursion; drives `progress` |
+| `app::batch` | `run(input, output, backup, footer, lang, options) -> Summary`, `Summary` | collects the images (one level of subfolder), groups them with `groups`, runs the groups in parallel with rayon and each group on one thread: `core::detect` on every member, then `core::cut`; drives `progress` |
+| `app::groups` | `key(file_name, noise) -> BTreeSet<String>`, `groups(names) -> Vec<Vec<usize>>` | the grouping key from file names and the groups (at most `GROUP_MAX_MEMBERS` each); pure functions on names, no file access: [app](modules/app.md) |
+| `app::neighbours` | `find(input, output, noise)` | the `ma:` marks of earlier cut exports in the batch's input and output folders, by key. Nothing calls it yet: [app](modules/app.md) |
 | `app::progress` | `Progress`, `new(total, footer, lang)`, `tick`, `dimmed_empty_bar` | in-place unicode bar, always 50 cells with the `NN%` drawn over them; throttled ~15 Hz via non-blocking `try_lock`; self-disables when stdout is not a TTY |
 | `app::shell` | `run()` | Windows double-click flow: desktop `PPRONI-INPUT` → `PPRONI-OUTPUT`, originals → `PPRONI-BACKUP`. Draws the three screens; a fourth, the dimmed headcut question, before the batch |
 | `app::header` | `print(dim)` | Windows-only; same banner (block logo + name + tagline) on every screen, dimmed behind the headcut question |

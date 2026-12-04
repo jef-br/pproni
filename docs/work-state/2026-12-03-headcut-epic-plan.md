@@ -2,6 +2,8 @@
 
 [Up: table of contents](TOC-work-state.md)
 
+Answers given after this plan, which replace the lines they touch (R2 after a cut, the same-height rule, R3 to R3, a too-small cut): [2026-12-04: the user's answers](2026-12-04-headcut-answers.md).
+
 Earlier answers per ticket: `headcut-questions.md` (repo root). This file holds the plan and the
 decisions made on 2026-12-03 after those answers. Proposal it grew from: `t38-proposal.md` (repo root).
 

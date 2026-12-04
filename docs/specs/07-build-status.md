@@ -18,5 +18,9 @@
 | Save JPEG + ICC | `BUILT` |
 | Single hardened exe, no install | `BUILT` — models + runtime embedded; see [architecture §5](../architecture/05-single-exe.md) |
 | Headcuts | `ONGOING` |
+| · the cut keeps R1/R2, or goes to R3 with the uncut image; several faces cut only on one row | `BUILT` |
+| · the `ma:` mark on a cut export | `BUILT` |
+| Grouped batch (groups by file name, parallel, detect then cut, size cap) | `BUILT` |
+| Neighbour lookup of `ma:` marks | `BUILT` — nothing calls it yet; the carry-over of a neighbour's cut (#42) is `PLANNED` |
 | · via YuNet (heads with a detectable face) | `BUILT` |
-| · without YuNet, by heuristics (heads with no clear face) | `BACKLOG` — not started. Signals so far: skin colour inside the image; the box has an aspect ratio a human could also have; the top edge is not touched (EIX); images with similar filenames had a headcut. More signals may be needed |
+| · without YuNet, from the mask's shape (heads with no clear face) | `ONGOING` — built for a head with a neck; a head under long hair gets no cut yet; calibration on real runs is still to do; a neighbour's cut as benchmark (#42) is `PLANNED` |
